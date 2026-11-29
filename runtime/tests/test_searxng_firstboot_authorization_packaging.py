@@ -43,7 +43,7 @@ class AuthorizationPackagingTests(unittest.TestCase):
 
     def test_copy_mode(self):
         expected = (
-            '        copy_file \\\n'
+            '        stage_build_file \\\n'
             '            ' + SOURCE + ' \\\n'
             '            ' + DESTINATION + ' \\\n'
             '            0644 || return 1\n'

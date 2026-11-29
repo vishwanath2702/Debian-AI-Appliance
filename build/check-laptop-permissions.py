@@ -41,7 +41,7 @@ EXECUTABLE_SCRIPTS = (
 )
 
 ASSETS = (
-    "iso/debian-13.7.0-amd64-netinst.iso",
+    "iso/debian-13.8.0-amd64-netinst.iso",
     "payload/packages/ollama/ollama-linux-amd64.tar.zst",
     "payload/images/open-webui-v0.13.0-slim.tar",
     "payload/images/pgvector-pg17.tar",

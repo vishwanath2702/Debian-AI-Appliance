@@ -13,7 +13,7 @@ INVENTORY = (
 )
 
 STAGING = (
-    '        copy_file \\\n'
+    '        stage_build_file \\\n'
     '            "$DAIA_RUNTIME_SOURCE/modules/searxng_firstboot_plan.py" \\\n'
     '            "$DAIA_ROOT_TARGET/searxng_firstboot_plan.py" \\\n'
     '            0644 || return 1\n'

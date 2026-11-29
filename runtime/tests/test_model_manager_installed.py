@@ -32,7 +32,7 @@ class InstalledSelectionTests(unittest.TestCase):
         self.benchmark = self.installed.benchmark_tab
         self.assertEqual(
             [self.tabs.tabText(i) for i in range(self.tabs.count())],
-            ["Installed", "Import", "Export"],
+            ["Installed", "Import"],
         )
 
     def inventory(self, payload):

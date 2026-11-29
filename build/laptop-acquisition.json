@@ -23,7 +23,7 @@
       "id": "debian",
       "kind": "signed_iso",
       "policy": "build/debian-release.json",
-      "destination": "iso/debian-13.7.0-amd64-netinst.iso",
+      "destination": "iso/debian-13.8.0-amd64-netinst.iso",
       "method": "official_signed_release",
       "status": "verification_defined"
     },

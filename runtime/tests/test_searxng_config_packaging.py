@@ -62,7 +62,7 @@ class ConfigPackagingTests(unittest.TestCase):
         index = matches[0]
         self.assertEqual(
             self.lines[index - 1].strip(),
-            "copy_file " + chr(92),
+            "stage_build_file " + chr(92),
         )
         self.assertEqual(
             self.lines[index + 2].strip(),

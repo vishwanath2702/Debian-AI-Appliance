@@ -55,7 +55,7 @@ class PackagingTests(unittest.TestCase):
 
     def test_copy_file_contract(self):
         expected = (
-            'copy_file \\\n'
+            'stage_build_file \\\n'
             '            "$DAIA_RUNTIME_SOURCE/modules/'
             + NAME
             + '" \\\n'

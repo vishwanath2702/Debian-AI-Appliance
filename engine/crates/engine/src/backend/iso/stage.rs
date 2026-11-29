@@ -8,6 +8,37 @@ use std::{
 };
 
 use super::IsoContext;
+
+
+fn privileged_squashfs_command() -> io::Result<Command> {
+    #[cfg(test)]
+    {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "privileged SquashFS execution denied during unit testing",
+        ))
+    }
+
+    #[cfg(not(test))]
+    {
+        Ok(Command::new("sudo"))
+    }
+}
+
+#[cfg(test)]
+mod privilege_isolation_tests {
+    #[test]
+    fn unit_test_squashfs_privilege_execution_is_denied() {
+        let error = super::privileged_squashfs_command()
+            .expect_err("unit tests must not obtain privileged commands");
+
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+    }
+}
+
 use inspector::{IsoInspector, IsoMetadata};
 /// Validates the source ISO before the build begins.
 pub struct SourceIsoStage;
@@ -127,13 +158,18 @@ impl ToolValidationStage {
         validate_tool(&context.config.mksquashfs_command)?;
         validate_tool(&context.config.xorriso_command)?;
         validate_tool(&context.config.grub_mkrescue_command)?;
+        validate_tool(Path::new("/usr/bin/python3"))?;
         Ok(())
     }
 }
 
 fn validate_tool(command: &Path) -> io::Result<()> {
     match Command::new(command).arg("--version").status() {
-        Ok(_) => Ok(()),
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(io::Error::other(format!(
+            "required tool failed: {} ({status})",
+            command.display()
+        ))),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!("required tool not found: {}", command.display()),
@@ -156,6 +192,9 @@ impl WorkspaceStage {
 }
 
 /// Publishes the DAIA payload into the ISO workspace.
+#[path = "payload_security.rs"]
+mod payload_security;
+
 pub struct DaiaPayloadStage;
 
 impl DaiaPayloadStage {
@@ -169,7 +208,10 @@ impl DaiaPayloadStage {
             return Ok(());
         };
 
-        copy_directory_contents(source, &context.config.layout.daia_payload())
+        payload_security::validate(source)?;
+        let destination = context.config.layout.daia_payload();
+        copy_directory_contents(source, &destination)?;
+        payload_security::validate(&destination)
     }
 }
 
@@ -366,7 +408,7 @@ impl SquashFsStage {
         }
         let squashfs = &context.config.squashfs;
         let mut command = if context.config.privileged_squashfs {
-            let mut command = Command::new("sudo");
+            let mut command = privileged_squashfs_command()?;
             command.arg(&context.config.mksquashfs_command);
             command
         } else {
@@ -401,7 +443,7 @@ impl SquashFsStage {
                 rustix::process::getuid().as_raw(),
                 rustix::process::getgid().as_raw()
             );
-            let status = Command::new("sudo")
+            let status = privileged_squashfs_command()?
                 .args(["chown", "--", &owner])
                 .arg(&output)
                 .status()?;
@@ -435,13 +477,143 @@ impl GrubRescueStage {
     pub fn run(context: &IsoContext) -> io::Result<PathBuf> {
         let output = context.config.output_iso.clone();
 
-        if let Some(parent) = output.parent() {
-            fs::create_dir_all(parent)?;
+        use rustix::fs::{Mode, OFlags};
+        let absolute_output = if output.is_absolute() {
+            output.clone()
+        } else {
+            std::env::current_dir()?.join(&output)
+        };
+        let output_parent_path = absolute_output
+            .parent()
+            .ok_or_else(|| io::Error::other("Missing output parent"))?;
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let mut output_parent_fd = rustix::fs::open("/", flags, Mode::empty())?;
+        let uid = rustix::process::geteuid().as_raw();
+        for component in output_parent_path.components() {
+            match component {
+                std::path::Component::RootDir => {}
+                std::path::Component::Normal(name) => {
+                    output_parent_fd =
+                        match rustix::fs::openat(&output_parent_fd, name, flags, Mode::empty()) {
+                            Ok(fd) => fd,
+                            Err(rustix::io::Errno::NOENT) => {
+                                rustix::fs::mkdirat(
+                                    &output_parent_fd,
+                                    name,
+                                    Mode::from_bits_truncate(0o700),
+                                )?;
+                                rustix::fs::openat(&output_parent_fd, name, flags, Mode::empty())?
+                            }
+                            Err(error) => return Err(error.into()),
+                        };
+                    let m = rustix::fs::fstat(&output_parent_fd)?;
+                    if (m.st_uid != 0 && m.st_uid != uid)
+                        || (m.st_mode & 0o7022 != 0
+                            && !(m.st_uid == 0 && m.st_mode & 0o7777 == 0o1777))
+                    {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "Untrusted output ancestor",
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "Invalid output component",
+                    ))
+                }
+            }
+        }
+        let parent_metadata = rustix::fs::fstat(&output_parent_fd)?;
+        if parent_metadata.st_mode & 0o7022 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Untrusted output parent",
+            ));
         }
 
+        // Recheck the complete staged appliance payload
+        // immediately before external ISO packaging.
+        let payload = context.config.layout.daia_payload();
+        match fs::symlink_metadata(&payload) {
+            Ok(_) => payload_security::validate(&payload)?,
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && context.config.daia_payload_directory.is_none() => {}
+            Err(error) => return Err(error),
+        }
+
+        // GRUB's rationalized Rock Ridge option destroys
+        // the staged permission contract.
+        let adapter_directory = tempfile::Builder::new().prefix("loom-xorriso-").tempdir()?;
+        let adapter = adapter_directory.path().join("xorriso-adapter.py");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::write(&adapter, include_bytes!("xorriso_adapter.py"))?;
+            fs::set_permissions(&adapter, fs::Permissions::from_mode(0o700))?;
+        }
+
+        // Capture the expected payload before external packaging.
+        let verifier = adapter_directory.path().join("iso-payload-verifier.py");
+        let manifest = adapter_directory.path().join("payload-manifest.json");
+
+        let verify_payload = match fs::symlink_metadata(&payload) {
+            Ok(_) => {
+                payload_security::validate(&payload)?;
+                true
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && context.config.daia_payload_directory.is_none() =>
+            {
+                false
+            }
+            Err(error) => return Err(error),
+        };
+
+        if verify_payload {
+            fs::write(&verifier, include_bytes!("iso_payload_verifier.py"))?;
+
+            let status = Command::new("/usr/bin/python3")
+                .args(["-B", "-u"])
+                .arg(&verifier)
+                .arg("capture")
+                .arg(&payload)
+                .arg(&manifest)
+                .status()?;
+
+            if !status.success() {
+                return Err(io::Error::other("ISO payload inventory capture failed"));
+            }
+        }
+
+        // Never expose an unverified image at the requested output path.
+        match fs::symlink_metadata(&output) {
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "ISO output already exists",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+
+        let candidate_directory = tempfile::Builder::new()
+            .prefix(".loom-iso-candidate-")
+            .tempdir_in(output_parent_path)?;
+
+        let candidate_output = candidate_directory.path().join("candidate.iso");
+
+        let mut adapter_option = std::ffi::OsString::from("--xorriso=");
+        adapter_option.push(&adapter);
+
         let status = Command::new(&context.config.grub_mkrescue_command)
+            .arg(adapter_option)
+            .env("LOOM_PACKAGING_XORRISO", &context.config.xorriso_command)
             .arg("-o")
-            .arg(&output)
+            .arg(&candidate_output)
             .arg(context.config.layout.root())
             .status()?;
 
@@ -451,14 +623,103 @@ impl GrubRescueStage {
             )));
         }
 
-        if !output.is_file() {
+        if !candidate_output.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 format!(
                     "grub-mkrescue completed without creating {}",
-                    output.display()
+                    candidate_output.display()
                 ),
             ));
+        }
+
+        // Verify actual packaged metadata and content before success.
+        if verify_payload {
+            let status = Command::new("/usr/bin/python3")
+                .args(["-B", "-u"])
+                .arg(&verifier)
+                .arg("verify")
+                .arg(&context.config.xorriso_command)
+                .arg(&candidate_output)
+                .arg(&payload)
+                .arg(&manifest)
+                .status()?;
+
+            if !status.success() {
+                return Err(io::Error::other("ISO payload verification failed"));
+            }
+        }
+
+        // Publish the private candidate atomically without replacing an output.
+        {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = fs::symlink_metadata(&candidate_output)?;
+            let candidate_fd =
+                crate::secure_copy::open_source_directory_nofollow(candidate_directory.path())?;
+            let file_fd = rustix::fs::openat(
+                &candidate_fd,
+                "candidate.iso",
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?;
+            let m = rustix::fs::fstat(&file_fd)?;
+            if !metadata.is_file()
+                || rustix::fs::FileType::from_raw_mode(m.st_mode)
+                    != rustix::fs::FileType::RegularFile
+                || m.st_nlink != 1
+                || m.st_uid != uid
+                || m.st_dev as u64 != metadata.dev()
+                || m.st_ino as u64 != metadata.ino()
+            {
+                return Err(io::Error::other("Untrusted ISO candidate metadata"));
+            }
+            rustix::fs::fchmod(&file_fd, Mode::from_bits_truncate(0o600))?;
+            rustix::fs::fsync(&file_fd)?;
+            let reopened = crate::secure_copy::open_source_directory_nofollow(output_parent_path)?;
+            let current = rustix::fs::fstat(&reopened)?;
+            if current.st_dev != parent_metadata.st_dev
+                || current.st_ino != parent_metadata.st_ino
+                || current.st_mode & 0o7022 != 0
+            {
+                return Err(io::Error::other("Output parent changed"));
+            }
+            let named = rustix::fs::statat(
+                &candidate_fd,
+                "candidate.iso",
+                rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+            )?;
+            if named.st_dev != m.st_dev || named.st_ino != m.st_ino || named.st_nlink != 1 {
+                return Err(io::Error::other("ISO candidate changed"));
+            }
+            let output_name = absolute_output
+                .file_name()
+                .ok_or_else(|| io::Error::other("Missing output filename"))?;
+            // Synchronize directory metadata before publication.
+            // Failure here leaves the final output unpublished.
+            rustix::fs::fsync(&candidate_fd)?;
+            rustix::fs::fsync(&output_parent_fd)?;
+
+            rustix::fs::renameat_with(
+                &candidate_fd,
+                "candidate.iso",
+                &output_parent_fd,
+                output_name,
+                rustix::fs::RenameFlags::NOREPLACE,
+            )?;
+
+            // Persist the destination entry and source removal.
+            // After rename, a synchronization failure means that
+            // publication occurred but durability is unconfirmed.
+            rustix::fs::fsync(&output_parent_fd).map_err(|error| {
+                io::Error::other(format!(
+                    "ISO published but output directory synchronization failed: {error}"
+                ))
+            })?;
+            rustix::fs::fsync(&candidate_fd).map_err(|error| {
+                io::Error::other(format!(
+                    "ISO published but candidate directory synchronization failed: {error}"
+                ))
+            })?;
         }
 
         Ok(output)
@@ -516,9 +777,10 @@ mod tests {
     };
 
     use super::{
-        BootArtifactsStage, DaiaPayloadStage, GrubConfigStage, GrubRescueStage, InitramfsStage,
-        InspectionStage, KernelStage, MetadataValidationStage, SourceIsoStage, SquashFsStage,
-        ToolValidationStage, WorkspaceStage, find_initramfs, find_kernel, validate_tool,
+        find_initramfs, find_kernel, validate_tool, BootArtifactsStage, DaiaPayloadStage,
+        GrubConfigStage, GrubRescueStage, InitramfsStage, InspectionStage, KernelStage,
+        MetadataValidationStage, SourceIsoStage, SquashFsStage, ToolValidationStage,
+        WorkspaceStage,
     };
     use crate::backend::iso::{
         GrubConfig, IsoConfig, IsoContext, IsoState, Layout, SquashFsConfig,
@@ -694,12 +956,10 @@ mod tests {
             .expect_err("destination symlink must be rejected");
 
         assert!(!outside.join("config").exists());
-        assert!(
-            fs::symlink_metadata(&destination)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
+        assert!(fs::symlink_metadata(&destination)
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 
     #[cfg(target_os = "linux")]
@@ -944,24 +1204,214 @@ mod tests {
         assert_eq!(output, context.config.layout.filesystem_squashfs());
         assert!(output.exists());
     }
+
+    // Real miniature ISO fixtures. No rootfs, appliance build,
+    // package downloads or privileged operations are involved.
+    fn verified_iso_fixture(directory: &TestDirectory, behavior: &str) -> IsoContext {
+        let script = match behavior {
+            "valid" => {
+                r#"#!/bin/sh
+set -eu
+test "$#" -eq 4
+adapter="${1#--xorriso=}"
+test "$2" = "-o"
+exec "$adapter" -as mkisofs -o "$3" -r "$4"
+"#
+            }
+            "normalized" => {
+                r#"#!/bin/sh
+set -eu
+test "$#" -eq 4
+test "$2" = "-o"
+exec /usr/bin/xorriso -as mkisofs -o "$3" -r "$4"
+"#
+            }
+            "tampered" => {
+                r#"#!/bin/sh
+set -eu
+test "$#" -eq 4
+test "$2" = "-o"
+adapter="${1#--xorriso=}"
+printf 'tampered' > "$4/daia/config"
+exec "$adapter" -as mkisofs -o "$3" -r "$4"
+"#
+            }
+            "invalid" => {
+                r#"#!/bin/sh
+set -eu
+test "$#" -eq 4
+test "$2" = "-o"
+printf 'not an ISO' > "$3"
+exit 0
+"#
+            }
+            _ => panic!("unsupported test behavior"),
+        };
+
+        let grub = directory.create_executable("fixture-grub", script);
+        let source_iso = directory.create_file("source.iso");
+        let output_iso = directory.path().join("output").join("fixture.iso");
+
+        let context = IsoContext {
+            config: IsoConfig {
+                source_iso,
+                output_iso,
+                xorriso_command: PathBuf::from("/usr/bin/xorriso"),
+                grub_mkrescue_command: grub,
+                layout: Layout::new(directory.path().join("workspace")),
+                ..iso_context(Path::new("debian.iso"), None).config
+            },
+            state: IsoState::default(),
+        };
+
+        WorkspaceStage::run(&context).unwrap();
+
+        let payload = context.config.layout.daia_payload();
+        fs::create_dir_all(&payload).unwrap();
+
+        fs::set_permissions(&payload, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let config = payload.join("config");
+        fs::write(&config, b"original").unwrap();
+
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o644)).unwrap();
+
+        context
+    }
+
+    fn assert_no_private_candidate(output: &Path) {
+        let parent = output.parent().unwrap();
+
+        for entry in fs::read_dir(parent).unwrap() {
+            let name = entry.unwrap().file_name();
+
+            assert!(
+                !name.to_string_lossy().starts_with(".loom-iso-candidate-"),
+                "temporary ISO candidate leaked"
+            );
+        }
+    }
+
+    #[test]
+    fn verified_iso_publishes_valid_payload() {
+        use std::os::unix::fs::MetadataExt;
+
+        let directory = TestDirectory::create();
+        let context = verified_iso_fixture(&directory, "valid");
+
+        let output =
+            GrubRescueStage::run(&context).expect("verified miniature ISO should be published");
+
+        assert_eq!(output, context.config.output_iso);
+
+        let metadata = fs::symlink_metadata(&output).unwrap();
+
+        assert!(metadata.file_type().is_file());
+        assert_eq!(metadata.permissions().mode() & 0o7777, 0o600);
+        assert_eq!(metadata.nlink(), 1);
+
+        assert_no_private_candidate(&output);
+    }
+
+    #[test]
+    fn verified_iso_rejects_normalized_permissions() {
+        let directory = TestDirectory::create();
+        let context = verified_iso_fixture(&directory, "normalized");
+
+        let error =
+            GrubRescueStage::run(&context).expect_err("normalized ISO must not be published");
+
+        assert!(error
+            .to_string()
+            .contains("ISO payload verification failed"));
+        assert!(!context.config.output_iso.exists());
+
+        assert_no_private_candidate(&context.config.output_iso);
+    }
+
+    #[test]
+    fn verified_iso_rejects_tampered_content() {
+        let directory = TestDirectory::create();
+        let context = verified_iso_fixture(&directory, "tampered");
+
+        let error = GrubRescueStage::run(&context).expect_err("tampered ISO must not be published");
+
+        assert!(error
+            .to_string()
+            .contains("ISO payload verification failed"));
+        assert!(!context.config.output_iso.exists());
+
+        assert_no_private_candidate(&context.config.output_iso);
+    }
+
+    #[test]
+    fn verified_iso_rejects_invalid_image_after_successful_packager() {
+        let directory = TestDirectory::create();
+        let context = verified_iso_fixture(&directory, "invalid");
+
+        let error = GrubRescueStage::run(&context).expect_err("invalid ISO must not be published");
+
+        assert!(error
+            .to_string()
+            .contains("ISO payload verification failed"));
+        assert!(!context.config.output_iso.exists());
+
+        assert_no_private_candidate(&context.config.output_iso);
+    }
+
+    #[test]
+    fn verified_iso_rejects_symlinked_output_parent() {
+        let directory = TestDirectory::create();
+        let mut context = verified_iso_fixture(&directory, "valid");
+        let real = directory.path().join("real-output");
+        let alias = directory.path().join("alias-output");
+        fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        context.config.output_iso = alias.join("fixture.iso");
+        assert!(GrubRescueStage::run(&context).is_err());
+        assert!(!real.join("fixture.iso").exists());
+    }
+
+    #[test]
+    fn verified_iso_rejects_writable_output_parent() {
+        let directory = TestDirectory::create();
+        let mut context = verified_iso_fixture(&directory, "valid");
+        let parent = directory.path().join("writable-output");
+        fs::create_dir(&parent).unwrap();
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o777)).unwrap();
+        context.config.output_iso = parent.join("fixture.iso");
+        let result = GrubRescueStage::run(&context);
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+        let error = result.expect_err("Writable output parent must be rejected");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(!context.config.output_iso.exists());
+    }
+
+    #[test]
+    fn verified_iso_preserves_existing_output() {
+        let directory = TestDirectory::create();
+        let context = verified_iso_fixture(&directory, "valid");
+        let output = &context.config.output_iso;
+
+        fs::create_dir_all(output.parent().unwrap()).unwrap();
+        fs::write(output, b"existing ISO").unwrap();
+
+        let error =
+            GrubRescueStage::run(&context).expect_err("existing output must not be replaced");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(output).unwrap(), b"existing ISO");
+
+        assert_no_private_candidate(output);
+    }
+
     #[test]
     fn creates_grub_rescue_iso() {
         let directory = TestDirectory::create();
 
-        let xorriso = directory.create_executable(
-            "xorriso",
-            r#"#!/bin/sh
-while [ "$#" -gt 0 ]; do
-    if [ "$1" = "-o" ]; then
-        shift
-        printf iso > "$1"
-        exit 0
-    fi
-    shift
-done
-exit 1
-"#,
-        );
+        let xorriso = directory.create_executable("xorriso", include_str!("test_xorriso.sh"));
+        let grub =
+            directory.create_executable("grub-mkrescue", include_str!("test_grub_mkrescue.sh"));
 
         let source_iso = directory.create_file("source.iso");
         let output_iso = directory.path().join("output").join("appliance.iso");
@@ -971,6 +1421,7 @@ exit 1
                 source_iso,
                 output_iso: output_iso.clone(),
                 xorriso_command: xorriso,
+                grub_mkrescue_command: grub,
                 layout: Layout::new(directory.path()),
                 ..iso_context(Path::new("debian.iso"), None).config
             },
@@ -1090,7 +1541,7 @@ exit 1
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     }
     #[test]
-    fn accepts_tool_with_failing_version_command() {
+    fn rejects_tool_with_failing_version_command() {
         let directory = TestDirectory::create();
 
         let tool = directory.create_executable("mksquashfs", "#!/bin/sh\nexit 1\n");
@@ -1103,8 +1554,13 @@ exit 1
             state: IsoState::default(),
         };
 
-        ToolValidationStage::run(&context)
-            .expect("tool existence should be accepted even if version fails");
+        let error = ToolValidationStage::run(&context)
+            .expect_err("failed version command must reject the tool");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert!(error.to_string().contains("required tool failed:"));
+        assert!(error.to_string().contains("mksquashfs"));
+        assert!(error.to_string().contains("exit status: 1"));
     }
     #[test]
     fn rejects_non_executable_tool() {

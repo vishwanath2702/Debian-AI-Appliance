@@ -10,12 +10,13 @@ import tempfile
 import webbrowser
 from pathlib import Path
 
-from PyQt6.QtCore import QProcess
+from PyQt6.QtCore import QProcess, Qt
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QLineEdit,
     QMainWindow,
     QMessageBox,
@@ -28,6 +29,29 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+
+
+def suggested_import_name(filename, metadata_name=None):
+    """Prefer declared metadata; fall back to the GGUF filename."""
+
+    candidates = []
+
+    if isinstance(metadata_name, str):
+        candidates.append(metadata_name)
+
+    if isinstance(filename, str) and filename.lower().endswith(".gguf"):
+        candidates.append(filename[:-5])
+
+    for candidate in candidates:
+        # Registration accepts a restricted single-component name.
+        # Preserve case and punctuation; normalize ASCII spaces only.
+        name = re.sub(r" +", "-", candidate.strip(" "))
+
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+            return name
+
+    return ""
 
 
 class InstalledTab(QWidget):
@@ -314,7 +338,7 @@ class ImportTab(QWidget):
         self.models_button.clicked.connect(self.find_models)
 
         self.model_name = QLineEdit()
-        self.model_name.setPlaceholderText("Ollama model name")
+        self.model_name.setPlaceholderText("Detected model name (editable)")
         self.model_name.setEnabled(False)
         self.model_name.textChanged.connect(self._model_name_changed)
 
@@ -417,6 +441,17 @@ class ImportTab(QWidget):
 
     def _model_selection_changed(self, current, previous):
         self._clear_recovery_offer()
+
+        name = (
+            suggested_import_name(
+                current.text(),
+                current.data(Qt.ItemDataRole.UserRole),
+            )
+            if current is not None else ""
+        )
+
+        self.model_name.setText(name)
+
         self.model_name.setEnabled(
             current is not None
             and self.process.state() == QProcess.ProcessState.NotRunning
@@ -795,6 +830,7 @@ class ImportTab(QWidget):
                 "/usr/bin/daia-model-import",
                 "list-models",
                 selected.text(),
+                "--json",
             ],
         )
 
@@ -816,29 +852,65 @@ class ImportTab(QWidget):
             exit_status == QProcess.ExitStatus.NormalExit
             and exit_code == 0
         ):
-            filenames = [
-                line.strip()
-                for line in stdout.splitlines()
-                if line.strip()
-            ]
+            try:
+                entries = json.loads(stdout)
 
-            if any(
-                "/" in name
-                or "\\\\" in name
-                or not name.lower().endswith(".gguf")
-                or name in (".", "..")
-                for name in filenames
-            ):
+                if not isinstance(entries, list):
+                    raise ValueError("Expected model inventory array")
+
+                discovered = []
+                seen = set()
+
+                for entry in entries:
+                    if (
+                        not isinstance(entry, dict)
+                        or set(entry) != {"filename", "name"}
+                    ):
+                        raise ValueError("Invalid model inventory entry")
+
+                    filename = entry["filename"]
+                    name = entry["name"]
+
+                    if (
+                        not isinstance(filename, str)
+                        or not filename.lower().endswith(".gguf")
+                        or "/" in filename
+                        or "\\" in filename
+                        or any(
+                            ord(ch) < 32 or 127 <= ord(ch) <= 159
+                            for ch in filename
+                        )
+                        or filename in seen
+                        or (name is not None and not isinstance(name, str))
+                    ):
+                        raise ValueError("Invalid or duplicate GGUF entry")
+
+                    seen.add(filename)
+                    discovered.append((filename, name))
+
+            except (ValueError, TypeError):
+                self.models.clear()
+                self.model_name.clear()
                 self.status.setText("Invalid GGUF model listing.")
                 self.output.setPlainText(
-                    "Restricted helper returned an invalid GGUF filename."
+                    "Restricted helper returned invalid model metadata."
                 )
                 self.output.show()
                 return
 
-            self.models.addItems(filenames)
+            self.models.clear()
+
+            for filename, name in discovered:
+                item = QListWidgetItem(filename)
+                item.setData(Qt.ItemDataRole.UserRole, name)
+
+                if name:
+                    item.setToolTip("Declared model name: " + name)
+
+                self.models.addItem(item)
+
             self.status.setText(
-                f"GGUF models found: {len(filenames)}"
+                f"GGUF models found: {len(discovered)}"
             )
         else:
             self.status.setText("Unable to discover GGUF models.")
@@ -1200,7 +1272,7 @@ class ModelManager(QMainWindow):
         installed.attach_benchmark(benchmark)
         tabs.addTab(installed, "Installed")
         tabs.addTab(ImportTab(), "Import")
-        tabs.addTab(ExportTab(), "Export")
+        # Model Exporter remains deferred and is not exposed here.
 
         self.setCentralWidget(tabs)
 

@@ -404,6 +404,38 @@ mod content_filesystem_progress_tests {
 }
 
 #[cfg(target_os = "linux")]
+fn validate_content_import_directory_descriptor(
+    directory: &std::os::fd::OwnedFd,
+    allow_sticky_parent: bool,
+) -> std::io::Result<()> {
+    let metadata = rustix::fs::fstat(directory)?;
+    let effective_uid = rustix::process::geteuid().as_raw();
+
+    if metadata.st_uid != 0 && metadata.st_uid != effective_uid {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "content import directory has an untrusted owner",
+        ));
+    }
+
+    let writable_by_others = metadata.st_mode & 0o022 != 0;
+    let sticky = metadata.st_mode & 0o1000 != 0;
+
+    // Permit trusted sticky ancestors such as /tmp, but never
+    // permit an unsafe writable final import destination.
+    if writable_by_others
+        && !(allow_sticky_parent && sticky && metadata.st_uid == 0)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "content import directory has unsafe write permissions",
+        ));
+    }
+
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
 fn open_content_import_directory(path: &std::path::Path) -> std::io::Result<std::os::fd::OwnedFd> {
     use rustix::fs::{Mode, OFlags};
     use std::path::Component;
@@ -421,6 +453,8 @@ fn open_content_import_directory(path: &std::path::Path) -> std::io::Result<std:
         Mode::empty(),
     )?;
 
+    validate_content_import_directory_descriptor(&directory, true)?;
+
     for component in path.components() {
         let Component::Normal(name) = component else {
             if matches!(component, Component::RootDir | Component::CurDir) {
@@ -432,6 +466,8 @@ fn open_content_import_directory(path: &std::path::Path) -> std::io::Result<std:
                 "invalid content import directory component",
             ));
         };
+
+        validate_content_import_directory_descriptor(&directory, true)?;
 
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
 
@@ -448,6 +484,8 @@ fn open_content_import_directory(path: &std::path::Path) -> std::io::Result<std:
             Err(error) => return Err(error.into()),
         };
     }
+
+    validate_content_import_directory_descriptor(&directory, false)?;
 
     Ok(directory)
 }
@@ -2727,7 +2765,32 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    #[ignore = "privileged destination ownership validation belongs at the import boundary"]
+    fn content_import_directory_helper_rejects_unsafe_parent_before_creation() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let parent = directory.path().join("unsafe-parent");
+        let destination = parent.join("content");
+
+        std::fs::create_dir(&parent).expect("create parent");
+        std::fs::set_permissions(
+            &parent,
+            std::fs::Permissions::from_mode(0o775),
+        )
+        .expect("set unsafe parent permissions");
+
+        let error = super::open_content_import_directory(&destination)
+            .expect_err("unsafe parent must be rejected");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(
+            !destination.exists(),
+            "unsafe parent must not receive a new directory"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn content_import_directory_helper_rejects_world_writable_directory() {
         use std::os::unix::fs::PermissionsExt;
 

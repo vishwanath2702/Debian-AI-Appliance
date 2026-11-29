@@ -53,7 +53,7 @@ class InitializerPackagingTests(unittest.TestCase):
         i = matches[0]
         self.assertGreaterEqual(i, 1)
         self.assertLess(i + 2, len(lines))
-        self.assertEqual(lines[i - 1].strip(), "copy_file " + chr(92))
+        self.assertEqual(lines[i - 1].strip(), "stage_build_file " + chr(92))
         self.assertEqual(
             lines[i + 1].strip(),
             '"$DAIA_ROOT_TARGET/'

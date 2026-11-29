@@ -326,6 +326,193 @@ fn open_private_ollama_modelfile(
     Ok((directory_fd, file_fd))
 }
 
+
+fn validate_import_model_name(name: &str) -> io::Result<()> {
+    let mut chars = name.chars();
+
+    if !chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        || !chars.all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
+        })
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid restricted Ollama import model name",
+        ));
+    }
+
+    Ok(())
+}
+
+fn inventory_name_matches(
+    installed: &str,
+    requested: &str,
+) -> io::Result<bool> {
+    if installed.is_empty()
+        || !installed.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '.' | '_' | '-' | '/' | ':')
+        })
+        || installed.split('/').any(|part| part.is_empty())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid Ollama inventory model name",
+        ));
+    }
+
+    let leaf = installed.rsplit('/').next().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Missing Ollama inventory model name",
+        )
+    })?;
+
+    let (name, tag) = leaf.split_once(':').unwrap_or((leaf, "latest"));
+
+    if name.is_empty() || tag.is_empty() || tag.contains(':') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Malformed Ollama inventory model tag",
+        ));
+    }
+
+    // Conservatively protect matching latest names across namespaces.
+    Ok(name.eq_ignore_ascii_case(requested)
+        && tag.eq_ignore_ascii_case("latest"))
+}
+
+fn check_ollama_inventory(
+    response: &[u8],
+    requested: &str,
+) -> io::Result<()> {
+    validate_import_model_name(requested)?;
+
+    let body = response.strip_suffix(b"\n200").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Ollama inventory did not return HTTP 200",
+        )
+    })?;
+
+    let document: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid Ollama inventory response",
+            )
+        })?;
+
+    let models = document
+        .get("models")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Ollama inventory is missing its model array",
+            )
+        })?;
+
+    for entry in models {
+        let object = entry.as_object().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid Ollama inventory entry",
+            )
+        })?;
+
+        let mut found_name = false;
+        let mut collision = false;
+
+        for field in ["name", "model"] {
+            if let Some(value) = object.get(field) {
+                let installed = value.as_str().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Invalid Ollama inventory name field",
+                    )
+                })?;
+
+                found_name = true;
+                collision |= inventory_name_matches(installed, requested)?;
+            }
+        }
+
+        if !found_name {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Ollama inventory entry has no model name",
+            ));
+        }
+
+        if collision {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!(
+                    "Ollama model {requested}:latest already exists; \
+                     existing model preserved. Choose another name \
+                     or review the existing model manually."
+                ),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+// Query only the fixed local endpoint as the Ollama service account.
+// This check is not an atomic create-if-absent operation.
+fn restricted_inventory_command(uid: u32, gid: u32) -> Command {
+    let mut command = Command::new("/usr/bin/setpriv");
+
+    command
+        .arg("--reuid")
+        .arg(uid.to_string())
+        .arg("--regid")
+        .arg(gid.to_string())
+        .arg("--clear-groups")
+        .arg("--no-new-privs")
+        .arg("/usr/bin/curl")
+        .args([
+            "--disable",
+            "--noproxy", "*",
+            "--proto", "=http",
+            "--connect-timeout", "3",
+            "--max-time", "15",
+            "--max-filesize", "8388608",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--write-out", "\n%{http_code}",
+            "--url", "http://127.0.0.1:11434/api/tags",
+        ]);
+
+    command.env_clear();
+    command.env("PATH", "/usr/bin:/bin");
+    command.env("HOME", "/var/lib/ollama");
+
+    command
+}
+
+impl RestrictedOllamaRunner {
+    /// Fail closed when inventory cannot be verified or a name exists.
+    pub fn ensure_model_name_available(name: &str) -> io::Result<()> {
+        validate_import_model_name(name)?;
+
+        let (uid, gid) = ollama_service_identity()?;
+
+        let output = restricted_inventory_command(uid, gid).output()?;
+
+        if !output.status.success() {
+            return Err(io::Error::other(
+                "Cannot verify Ollama model inventory; import stopped",
+            ));
+        }
+
+        check_ollama_inventory(&output.stdout, name)
+    }
+}
+
 #[derive(Default)]
 pub struct RestrictedOllamaRunner {
     prepared_modelfile: Option<std::path::PathBuf>,
@@ -377,6 +564,16 @@ impl OllamaCommandRunner for RestrictedOllamaRunner {
             ));
         }
 
+        let model_name = arguments[3].to_str().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid Ollama model name encoding",
+            )
+        })?;
+
+        // Repeat immediately before the restricted create operation.
+        Self::ensure_model_name_available(model_name)?;
+
         let (uid, gid) = ollama_service_identity()?;
 
         let mut restricted = restricted_ollama_service_command(command, uid, gid);
@@ -387,6 +584,105 @@ impl OllamaCommandRunner for RestrictedOllamaRunner {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn import_inventory_allows_available_latest_name() {
+        let check = super::check_ollama_inventory;
+
+        assert!(check(b"{\"models\":[]}\n200", "new-model").is_ok());
+
+        assert!(check(
+            b"{\"models\":[{\"name\":\"new-model:other\"}]}\n200",
+            "new-model"
+        ).is_ok());
+    }
+
+    #[test]
+    fn import_inventory_rejects_latest_aliases_and_case_variants() {
+        for installed in [
+            "qwen",
+            "qwen:latest",
+            "QWEN:latest",
+            "library/qwen:latest",
+            "registry.ollama.ai/library/qwen:latest",
+        ] {
+            let body = serde_json::json!({
+                "models": [{"name": installed}]
+            });
+
+            let response = format!("{body}\n200");
+
+            let error = super::check_ollama_inventory(
+                response.as_bytes(),
+                "qwen",
+            ).expect_err("existing model must be preserved");
+
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        }
+    }
+
+    #[test]
+    fn import_inventory_rejects_invalid_or_incomplete_responses() {
+        for response in [
+            b"".as_slice(),
+            b"{}\n200".as_slice(),
+            b"{\"models\":null}\n200".as_slice(),
+            b"{\"models\":[{}]}\n200".as_slice(),
+            b"{\"models\":[{\"name\":42}]}\n200".as_slice(),
+            b"{\"models\":[{\"name\":\"bad name\"}]}\n200".as_slice(),
+            b"{\"models\":[]}\n500".as_slice(),
+        ] {
+            assert!(
+                super::check_ollama_inventory(response, "qwen").is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn import_inventory_checks_both_model_name_fields() {
+        let response =
+            b"{\"models\":[{\"name\":\"other:latest\",\
+                \"model\":\"qwen:latest\"}]}\n200";
+
+        let error = super::check_ollama_inventory(response, "qwen")
+            .expect_err("collision in either field must block import");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn import_inventory_command_has_fixed_endpoint_and_restrictions() {
+        use std::ffi::OsStr;
+
+        let command = super::restricted_inventory_command(989, 989);
+
+        assert_eq!(command.get_program(), OsStr::new("/usr/bin/setpriv"));
+
+        let args: Vec<_> = command.get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+
+        for required in [
+            "--clear-groups",
+            "--no-new-privs",
+            "/usr/bin/curl",
+            "--disable",
+            "--noproxy",
+            "--max-time",
+            "--max-filesize",
+            "http://127.0.0.1:11434/api/tags",
+        ] {
+            assert!(args.iter().any(|arg| arg == required));
+        }
+
+        assert!(!args.iter().any(|arg| arg == "--location"));
+
+        assert!(super::check_ollama_inventory(
+            b"{\"models\":[]}\n200",
+            "--invalid",
+        ).is_err());
+    }
+
     #[test]
     fn ollama_identity_resolves_only_valid_named_service_account() {
         let parse = super::parse_ollama_service_identity;

@@ -172,7 +172,7 @@ class BenchmarkTabTests(unittest.TestCase):
         tabs = window.centralWidget()
         self.assertEqual(
             [tabs.tabText(i) for i in range(tabs.count())],
-            ["Installed", "Import", "Export"],
+            ["Installed", "Import"],
         )
         benchmark = tabs.widget(0).benchmark_tab
         self.assertIsNotNone(benchmark)

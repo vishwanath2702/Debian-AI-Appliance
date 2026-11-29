@@ -1,5 +1,6 @@
 """Regression tests for pinned Open WebUI BM25 changes."""
 import ast
+import hashlib
 import subprocess
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 PATCH = REPO / "payload/patches/open-webui/v0.13.0/retrieval-utils.patch"
-SOURCE = Path("/tmp/daia-openwebui-rag-1011/app/backend/open_webui/retrieval/utils.py")
+SOURCE = REPO / "payload/patches/open-webui/v0.13.0/patched-utils.py"
 
 class BM25PatchTests(unittest.TestCase):
     def test_patch_structure(self):
@@ -21,17 +22,33 @@ class BM25PatchTests(unittest.TestCase):
         self.assertNotIn("docker ", PATCH.read_text())
 
     def test_patched_source_behavior(self):
-        if not SOURCE.is_file():
-            self.skipTest("Pinned extracted source unavailable")
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             target = root / "app/backend/open_webui/retrieval/utils.py"
             target.parent.mkdir(parents=True)
-            target.write_bytes(SOURCE.read_bytes())
+            patched = SOURCE.read_bytes()
+            self.assertEqual(
+                hashlib.sha256(patched).hexdigest(),
+                "13def3f76610d4e641f22866ef986b3842192f52ec3c241c02be8e51b3e0d932",
+            )
+            self.assertEqual(
+                hashlib.sha256(PATCH.read_bytes()).hexdigest(),
+                "1e5eff168d385c34cc6e3938b6ad7b698b5b82436225f7e129adef92a265dc9c",
+            )
+            target.write_bytes(patched)
+            subprocess.run(
+                ["git", "apply", "--reverse", str(PATCH)],
+                cwd=root, check=True, capture_output=True
+            )
+            self.assertEqual(
+                hashlib.sha256(target.read_bytes()).hexdigest(),
+                "a7ee18365d094a348839d85a77af259530693ba10dc4264f40c757e3755cadfa",
+            )
             subprocess.run(
                 ["git", "apply", str(PATCH)],
                 cwd=root, check=True, capture_output=True, text=True
             )
+            self.assertEqual(target.read_bytes(), patched)
             code = target.read_text()
             tree = ast.parse(code)
             nodes = [

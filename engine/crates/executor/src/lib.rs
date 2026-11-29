@@ -84,6 +84,27 @@ pub trait PackageInstaller {
         rootfs: &std::path::Path,
         packages: &[String],
     ) -> Result<(), AptInstallerError>;
+
+    /// Installs a complete manifest without losing repository policy.
+    ///
+    /// # Errors
+    ///
+    /// Installers without Backports support reject mixed manifests.
+    fn install_manifest(
+        &self,
+        rootfs: &std::path::Path,
+        manifest: &model::PackageManifest,
+    ) -> Result<(), AptInstallerError> {
+        if !manifest.backports().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "installer does not support Backports selections",
+            )
+            .into());
+        }
+
+        self.install(rootfs, manifest.packages())
+    }
 }
 
 /// Package installer that performs no work.
@@ -227,7 +248,7 @@ impl ActionRunner for RootfsRunner {
                     .manifest(name)
                     .ok_or_else(|| RootfsRunError::PackageManifestNotFound(name.clone()))?;
                 self.package_installer
-                    .install(&self.rootfs, manifest.packages())
+                    .install_manifest(&self.rootfs, manifest)
                     .map_err(RootfsRunError::PackageInstall)?;
             }
             Action::CopyAsset { asset, destination } => {
@@ -540,5 +561,51 @@ mod tests {
         assert!(path.is_dir());
 
         fs::remove_dir_all(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod backports_dispatch_tests {
+    use super::{NoopPackageInstaller, PackageInstaller};
+    use model::{PackageManifest, PackageSelection, PackageSource};
+    use std::path::Path;
+
+    #[test]
+    fn unsupported_installer_rejects_backports() {
+        let package = PackageSelection::new(
+            "firmware-iwlwifi",
+            PackageSource::Backports,
+        )
+        .unwrap();
+
+        let manifest = PackageManifest::new(
+            "desktop",
+            vec!["bluez".to_owned()],
+        )
+        .with_backports(vec![package])
+        .unwrap();
+
+        let result = NoopPackageInstaller.install_manifest(
+            Path::new("/unused-test-root"),
+            &manifest,
+        );
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn unsupported_installer_preserves_stable_compatibility() {
+        let manifest = PackageManifest::new(
+            "desktop",
+            vec!["bluez".to_owned()],
+        );
+
+        assert!(
+            NoopPackageInstaller.install_manifest(
+                Path::new("/unused-test-root"),
+                &manifest,
+            )
+            .is_ok()
+        );
     }
 }

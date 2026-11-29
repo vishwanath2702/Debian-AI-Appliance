@@ -18,10 +18,10 @@ readonly VERSION_FILE="${SCRIPT_DIRECTORY}/VERSION"
 # Called only by the laptop build path, never by prepare laptop.
 # Approval is specific to the pinned Debian ISO and this invocation.
 prepare_pinned_debian_acquisition() {
-    local filename="debian-13.7.0-amd64-netinst.iso"
+    local filename="debian-13.8.0-amd64-netinst.iso"
     local destination="${SCRIPT_DIRECTORY}/iso/${filename}"
-    local evidence="${DAIA_DEBIAN_EVIDENCE_DIR:-${SCRIPT_DIRECTORY}/iso/debian-13.7.0-evidence}"
-    local url="https://cdimage.debian.org/cdimage/archive/13.7.0/amd64/iso-cd/${filename}"
+    local evidence="${DAIA_DEBIAN_EVIDENCE_DIR:-${SCRIPT_DIRECTORY}/iso/debian-13.8.0-evidence}"
+    local url="https://cdimage.debian.org/cdimage/archive/13.8.0/amd64/iso-cd/${filename}"
     local answer=""
     local item
 
@@ -71,7 +71,7 @@ prepare_pinned_debian_acquisition() {
         return 1
     fi
 
-    printf 'Download ONLY the pinned Debian 13.7.0 ISO above? [y/N] '
+    printf 'Download ONLY the pinned Debian 13.8.0 ISO above? [y/N] '
     IFS= read -r answer || answer=""
 
     case "${answer}" in

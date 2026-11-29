@@ -31,9 +31,14 @@ docker_install() {
 
     docker_packages=("${docker_package_directory}"/*.deb)
 
+    /usr/bin/python3 -B "/opt/daia/lib/docker-offline-verify.py" \
+        "/" "$docker_package_directory" || return 1
+
     if ! apt-get \
         --yes \
         --no-install-recommends \
+        --no-download \
+        --no-remove \
         install \
         "${docker_packages[@]}"
     then

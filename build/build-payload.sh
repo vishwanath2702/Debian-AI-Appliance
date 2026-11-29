@@ -260,7 +260,7 @@ prepare_workspace()
         return 1
     fi
 
-    ensure_directory "$DAIA_ROOT_TARGET"
+    ensure_directory "$DAIA_ROOT_TARGET" || return 1
 
     log_success "Payload workspace created: $PAYLOAD_WORKSPACE"
 }
@@ -284,15 +284,15 @@ create_payload_directories()
 {
     log_section "Creating offline payload structure"
 
-    ensure_directory "$DAIA_PACKAGES_TARGET/docker"
-    ensure_directory "$DAIA_PACKAGES_TARGET/ollama"
-    ensure_directory "$DAIA_PACKAGES_TARGET/dependencies"
+    ensure_directory "$DAIA_PACKAGES_TARGET/docker" || return 1
+    ensure_directory "$DAIA_PACKAGES_TARGET/ollama" || return 1
+    ensure_directory "$DAIA_PACKAGES_TARGET/dependencies" || return 1
 
-    ensure_directory "$DAIA_IMAGES_TARGET"
-    ensure_directory "$DAIA_MODELS_TARGET/default"
+    ensure_directory "$DAIA_IMAGES_TARGET" || return 1
+    ensure_directory "$DAIA_MODELS_TARGET/default" || return 1
 
-    ensure_directory "$DAIA_BRANDING_TARGET/wallpapers"
-    ensure_directory "$DAIA_BRANDING_TARGET/icons"
+    ensure_directory "$DAIA_BRANDING_TARGET/wallpapers" || return 1
+    ensure_directory "$DAIA_BRANDING_TARGET/icons" || return 1
 
     log_success "Offline payload directory structure created."
 }
@@ -314,6 +314,12 @@ create_payload_directories()
 # Returns:
 #   0
 ############################################################
+stage_build_file()
+{
+    /usr/bin/python3 -B "$PROJECT_ROOT/build/stage-build-file.py" \
+        "$1" "$2" "${3:-0644}" || return 1
+}
+
 stage_runtime_directory()
 {
     local component_name="$1"
@@ -322,14 +328,14 @@ stage_runtime_directory()
 
     if ! validate_directory "$source_directory"
     then
-        stage_warning \
+        log_error \
             "$component_name source directory is missing: $source_directory"
-        return 0
+        return 1
     fi
 
-    copy_directory \
+    /usr/bin/python3 -B "$PROJECT_ROOT/build/stage-runtime-tree.py" \
         "$source_directory" \
-        "$destination_directory"
+        "$destination_directory" || return 1
 
     record_staged_component \
         "$component_name staged successfully."
@@ -363,44 +369,58 @@ stage_runtime()
     stage_runtime_directory \
         "Runtime configuration" \
         "$DAIA_RUNTIME_SOURCE/config" \
-        "$DAIA_CONFIG_TARGET"
+        "$DAIA_CONFIG_TARGET" || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_CONFIG_FILE" \
         "$DAIA_CONFIG_TARGET/pragna.conf" \
-        0644
+        0644 || return 1
 
     stage_runtime_directory \
         "Runtime libraries" \
         "$DAIA_RUNTIME_SOURCE/lib" \
-        "$DAIA_LIB_TARGET"
+        "$DAIA_LIB_TARGET" || return 1
 
     stage_runtime_directory \
         "Runtime modules" \
         "$DAIA_RUNTIME_SOURCE/modules" \
-        "$DAIA_MODULES_TARGET"
+        "$DAIA_MODULES_TARGET" || return 1
+
+    # Static SearXNG modules require exact modes.
+    for module in searxng.sh searxng_provision.sh; do
+        if [[ ! -f "$DAIA_MODULES_TARGET/$module" || -L "$DAIA_MODULES_TARGET/$module" ]]; then
+            echo "Invalid staged SearXNG module: $module" >&2
+            return 1
+        fi
+        chmod 0644 "$DAIA_MODULES_TARGET/$module" || return 1
+    done
 
     stage_runtime_directory \
         "Runtime service definitions" \
         "$DAIA_RUNTIME_SOURCE/services" \
-        "$DAIA_SERVICES_TARGET"
+        "$DAIA_SERVICES_TARGET" || return 1
 
     stage_runtime_directory \
         "Runtime system user definitions" \
         "$DAIA_RUNTIME_SOURCE/sysusers.d" \
-        "$DAIA_SYSUSERS_TARGET"
+        "$DAIA_SYSUSERS_TARGET" || return 1
 
     stage_runtime_directory \
         "Runtime polkit authorization policies" \
         "$DAIA_RUNTIME_SOURCE/polkit-1" \
-        "$DAIA_ROOT_TARGET/polkit-1"
+        "$DAIA_ROOT_TARGET/polkit-1" || return 1
+
+    if [[ ! -f "$DAIA_RUNTIME_SOURCE/runtime.sh" || -L "$DAIA_RUNTIME_SOURCE/runtime.sh" ]]; then
+        log_error "Required runtime orchestrator is missing or unsafe"
+        return 1
+    fi
 
     if [[ -f "$DAIA_RUNTIME_SOURCE/runtime.sh" ]]
     then
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/runtime.sh" \
             "$DAIA_ROOT_TARGET/runtime.sh" \
-            0755
+            0755 || return 1
 
         record_staged_component \
             "Runtime orchestrator staged successfully."
@@ -413,10 +433,10 @@ stage_runtime()
         return 1
     fi
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/pgvector_credentials.py" \
         "$DAIA_ROOT_TARGET/pgvector_credentials.py" \
-        0755
+        0755 || return 1
 
     record_staged_component \
         "PostgreSQL credential helper staged successfully."
@@ -438,18 +458,18 @@ stage_runtime()
         fi
     done
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/pgvector_registration.py" \
         "$DAIA_ROOT_TARGET/pgvector_registration.py" \
-        0644
-    copy_file \
+        0644 || return 1
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/pgvector_register_container.py" \
         "$DAIA_ROOT_TARGET/pgvector_register_container.py" \
-        0755
-    copy_file \
+        0755 || return 1
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/pgvector_archive.py" \
         "$DAIA_ROOT_TARGET/pgvector_archive.py" \
-        0644
+        0644 || return 1
 
     for helper in \
         openwebui_registration.py \
@@ -463,12 +483,12 @@ stage_runtime()
         fi
     done
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/openwebui_registration.py" \
         "$DAIA_ROOT_TARGET/openwebui_registration.py" \
-        0644
+        0644 || return 1
 
-    ensure_directory "$DAIA_WORKSPACE/usr/libexec"
+    ensure_directory "$DAIA_WORKSPACE/usr/libexec" || return 1
 
     # Stage the private Ollama bridge without activating it.
     if [[ ! -f "$DAIA_RUNTIME_SOURCE/daia-ollama-bridge.py" ]] ||
@@ -477,7 +497,7 @@ stage_runtime()
         return 1
     fi
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-ollama-bridge.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-ollama-bridge.py" \
         0755 || return 1
@@ -488,25 +508,25 @@ stage_runtime()
         return 1
     fi
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-install-embedding-model.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-install-embedding-model.py" \
         0755 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/openwebui_trusted_imports.py" \
         "$DAIA_WORKSPACE/usr/libexec/openwebui_trusted_imports.py" \
         0644 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-pgvector-verify-registration" \
         "$DAIA_WORKSPACE/usr/libexec/daia-pgvector-verify-registration" \
-        0755
+        0755 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-openwebui-register-container" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-register-container" \
-        0755
+        0755 || return 1
 
     # Require and stage Tika trusted registration components.
     for helper in \
@@ -520,12 +540,12 @@ stage_runtime()
         fi
     done
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/tika_registration.py" \
         "$DAIA_ROOT_TARGET/tika_registration.py" \
         0644 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-tika-register-container" \
         "$DAIA_WORKSPACE/usr/libexec/daia-tika-register-container" \
         0755 || return 1
@@ -545,22 +565,22 @@ stage_runtime()
             fi
         done
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_registration.py" \
             "$DAIA_ROOT_TARGET/searxng_registration.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/daia-searxng-verify-container" \
             "$DAIA_WORKSPACE/usr/libexec/daia-searxng-verify-container" \
             0755 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/daia-searxng-verify-registration" \
             "$DAIA_WORKSPACE/usr/libexec/daia-searxng-verify-registration" \
             0755 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/daia-searxng-publish-registration" \
             "$DAIA_WORKSPACE/usr/libexec/daia-searxng-publish-registration" \
             0755 || return 1
@@ -572,7 +592,7 @@ stage_runtime()
             return 1
         fi
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/daia-searxng-assess-recovery" \
             "$DAIA_WORKSPACE/usr/libexec/daia-searxng-assess-recovery" \
             0755 || return 1
@@ -601,67 +621,67 @@ stage_runtime()
             fi
         done
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_observation.py" \
             "$DAIA_ROOT_TARGET/searxng_observation.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_retry_policy.py" \
             "$DAIA_ROOT_TARGET/searxng_retry_policy.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_initialize.py" \
             "$DAIA_ROOT_TARGET/searxng_initialize.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_bootstrap.py" \
             "$DAIA_ROOT_TARGET/searxng_bootstrap.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_config.py" \
             "$DAIA_ROOT_TARGET/searxng_config.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_firstboot_policy.py" \
             "$DAIA_ROOT_TARGET/searxng_firstboot_policy.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_firstboot_decision.py" \
             "$DAIA_ROOT_TARGET/searxng_firstboot_decision.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_firstboot_adapter.py" \
             "$DAIA_ROOT_TARGET/searxng_firstboot_adapter.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_firstboot_plan.py" \
             "$DAIA_ROOT_TARGET/searxng_firstboot_plan.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_firstboot_authority.py" \
             "$DAIA_ROOT_TARGET/searxng_firstboot_authority.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_firstboot_execution.py" \
             "$DAIA_ROOT_TARGET/searxng_firstboot_execution.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_firstboot_initializer.py" \
             "$DAIA_ROOT_TARGET/searxng_firstboot_initializer.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_firstboot_authorization.py" \
             "$DAIA_ROOT_TARGET/searxng_firstboot_authorization.py" \
             0644 || return 1
@@ -680,17 +700,17 @@ stage_runtime()
             fi
         done
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_firstboot_lock.py" \
             "$DAIA_ROOT_TARGET/searxng_firstboot_lock.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/modules/searxng_firstboot_runner.py" \
             "$DAIA_ROOT_TARGET/searxng_firstboot_runner.py" \
             0644 || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/daia-searxng-firstboot-provision" \
             "$DAIA_WORKSPACE/usr/libexec/daia-searxng-firstboot-provision" \
             0755 || return 1
@@ -702,10 +722,10 @@ stage_runtime()
             "Trusted SearXNG registration, identity, and recovery assessment helpers staged."
     fi
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-openwebui-rag-entrypoint.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-rag-entrypoint.py" \
-        0755
+        0755 || return 1
 
     # Stage pinned Open WebUI middleware without modifying the image.
     python3 "$PROJECT_ROOT/build/verify-openwebui-middleware.py" \
@@ -713,7 +733,7 @@ stage_runtime()
         "$PROJECT_ROOT/payload/patches/open-webui/v0.13.0/builtin-tools-opt-in.json" \
         || return 1
 
-    copy_file \
+    stage_build_file \
         "$PROJECT_ROOT/payload/patches/open-webui/v0.13.0/patched-middleware.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-middleware.py" \
         0644 || return 1
@@ -730,7 +750,7 @@ stage_runtime()
         "$PROJECT_ROOT/payload/patches/open-webui/v0.13.0/patched-utils.json" \
         || return 1
 
-    copy_file \
+    stage_build_file \
         "$PROJECT_ROOT/payload/patches/open-webui/v0.13.0/patched-utils.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-retrieval-utils.py" \
         0644 || return 1
@@ -741,7 +761,7 @@ stage_runtime()
         || return 1
 
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-openwebui-rag-authorize" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-rag-authorize" \
         0755 || return 1
@@ -759,62 +779,62 @@ stage_runtime()
         fi
     done
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-openwebui-rag-provision.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-rag-provision.py" \
         0755 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-openwebui-pgvector-role.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-pgvector-role.py" \
         0644 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-openwebui-pgvector-credentials.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-pgvector-credentials.py" \
         0755 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-rag-verify-network" \
         "$DAIA_WORKSPACE/usr/libexec/daia-rag-verify-network" \
-        0755
+        0755 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-pgvector-authorize-start" \
         "$DAIA_WORKSPACE/usr/libexec/daia-pgvector-authorize-start" \
-        0755
+        0755 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-pgvector-start" \
         "$DAIA_WORKSPACE/usr/libexec/daia-pgvector-start" \
-        0755
+        0755 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-pgvector-stop" \
         "$DAIA_WORKSPACE/usr/libexec/daia-pgvector-stop" \
-        0755
+        0755 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-pgvector-init-extension.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-pgvector-init-extension.py" \
-        0755
+        0755 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-pgvector-audit-auth.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-pgvector-audit-auth.py" \
-        0755
+        0755 || return 1
 
     record_staged_component \
         "PostgreSQL registration, startup and shutdown helpers staged successfully."
 
     if [[ -f "$DAIA_RUNTIME_SOURCE/daia-model-importer.sh" ]]
     then
-        ensure_directory "$DAIA_WORKSPACE/usr/bin"
+        ensure_directory "$DAIA_WORKSPACE/usr/bin" || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/daia-model-importer.sh" \
             "$DAIA_WORKSPACE/usr/bin/daia-model-importer" \
-            0755
+            0755 || return 1
 
         record_staged_component \
             "Graphical model importer staged successfully."
@@ -834,12 +854,12 @@ stage_runtime()
         return 1
     fi
 
-    ensure_directory "$DAIA_WORKSPACE/usr/bin"
+    ensure_directory "$DAIA_WORKSPACE/usr/bin" || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-model-manager.py" \
         "$DAIA_WORKSPACE/usr/bin/daia-model-manager" \
-        0755
+        0755 || return 1
 
     record_staged_component \
         "Graphical model manager staged successfully."
@@ -848,19 +868,19 @@ stage_runtime()
         log_error "Required offline recommendation helper is missing"
         return 1
     fi
-    ensure_directory "$DAIA_WORKSPACE/usr/libexec/daia"
-    copy_file \
+    ensure_directory "$DAIA_WORKSPACE/usr/libexec/daia" || return 1
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-whichllm-offline.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia/daia-whichllm-offline.py" \
-        0755
+        0755 || return 1
     if [[ ! -f "$DAIA_RUNTIME_SOURCE/daia-whichllm-online.py" ]]; then
         log_error "Required online recommendation helper is missing"
         return 1
     fi
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-whichllm-online.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia/daia-whichllm-online.py" \
-        0755
+        0755 || return 1
 
     # Use the verified local build asset unless explicitly overridden.
     # No downloads or host Python site-packages are used.
@@ -881,14 +901,15 @@ stage_runtime()
             return 1
         fi
 
-        ensure_directory "$DAIA_WORKSPACE/usr/libexec/daia"
+        ensure_directory "$DAIA_WORKSPACE/usr/libexec/daia" || return 1
 
         if [[ -e "$DAIA_WORKSPACE/usr/libexec/daia/whichllm-runtime" ]]; then
             log_error "WhichLLM runtime destination already exists"
             return 1
         fi
 
-        cp -a -- "$whichllm_source" \
+        /usr/bin/python3 -B "$PROJECT_ROOT/build/stage-runtime-tree.py" \
+            "$whichllm_source" \
             "$DAIA_WORKSPACE/usr/libexec/daia/whichllm-runtime" ||
             return 1
 
@@ -899,12 +920,12 @@ stage_runtime()
             "WhichLLM online helper staged; runtime not supplied."
     fi
 
-    ensure_directory "$DAIA_WORKSPACE/usr/share/applications"
+    ensure_directory "$DAIA_WORKSPACE/usr/share/applications" || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-model-manager.desktop" \
         "$DAIA_WORKSPACE/usr/share/applications/daia-model-manager.desktop" \
-        0644
+        0644 || return 1
 
     record_staged_component \
         "Graphical model manager desktop launcher staged successfully."
@@ -924,37 +945,37 @@ stage_runtime()
         fi
     done
 
-    ensure_directory "$DAIA_WORKSPACE/usr/libexec/daia"
+    ensure_directory "$DAIA_WORKSPACE/usr/libexec/daia" || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-benchmark-web.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia/daia-benchmark-web.py" \
-        0755
+        0755 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-benchmark-controller.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia/daia-benchmark-controller.py" \
-        0644
+        0644 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-benchmark-report.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia/daia-benchmark-report.py" \
-        0644
+        0644 || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/benchmark.js" \
         "$DAIA_WORKSPACE/usr/libexec/daia/benchmark.js" \
-        0644
+        0644 || return 1
 
     record_staged_component \
         "Local benchmark web interface staged successfully."
 
     if [[ -f "$DAIA_RUNTIME_SOURCE/firstboot.sh" ]]
     then
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/firstboot.sh" \
             "$DAIA_ROOT_TARGET/firstboot.sh" \
-            0755
+            0755 || return 1
 
         record_staged_component \
             "First-boot orchestrator staged successfully."
@@ -967,7 +988,7 @@ stage_runtime()
         return 1
     fi
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-openwebui-localhost-proxy.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-localhost-proxy.py" \
         0755 || return 1
@@ -984,14 +1005,14 @@ stage_runtime()
         return 1
     fi
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/daia-rag-recover" \
         "$DAIA_WORKSPACE/usr/libexec/daia-rag-recover" \
         0755 || return 1
 
-    ensure_directory "$DAIA_SYSTEMD_TARGET"
+    ensure_directory "$DAIA_SYSTEMD_TARGET" || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/services/daia-rag-recovery.service" \
         "$DAIA_SYSTEMD_TARGET/daia-rag-recovery.service" \
         0644 || return 1
@@ -1006,12 +1027,12 @@ stage_runtime()
         return 1
     fi
 
-    ensure_directory "$DAIA_SYSTEMD_TARGET"
+    ensure_directory "$DAIA_SYSTEMD_TARGET" || return 1
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/services/daia-pgvector.service" \
         "$DAIA_SYSTEMD_TARGET/daia-pgvector.service" \
-        0644
+        0644 || return 1
 
     record_staged_component \
         "PostgreSQL pgvector systemd service staged without activation."
@@ -1023,7 +1044,7 @@ stage_runtime()
         return 1
     fi
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/services/daia-ollama-bridge.service" \
         "$DAIA_SYSTEMD_TARGET/daia-ollama-bridge.service" \
         0644 || return 1
@@ -1038,7 +1059,7 @@ stage_runtime()
         return 1
     fi
 
-    copy_file \
+    stage_build_file \
         "$DAIA_RUNTIME_SOURCE/services/daia-openwebui-localhost.service" \
         "$DAIA_SYSTEMD_TARGET/daia-openwebui-localhost.service" \
         0644 || return 1
@@ -1048,12 +1069,12 @@ stage_runtime()
 
     if [[ -f "$DAIA_RUNTIME_SOURCE/systemd/daia-firstboot.service" ]]
     then
-        ensure_directory "$DAIA_SYSTEMD_TARGET"
+        ensure_directory "$DAIA_SYSTEMD_TARGET" || return 1
 
-        copy_file \
+        stage_build_file \
             "$DAIA_RUNTIME_SOURCE/systemd/daia-firstboot.service" \
             "$DAIA_SYSTEMD_TARGET/daia-firstboot.service" \
-            0644
+            0644 || return 1
 
         record_staged_component \
             "First-boot systemd service staged successfully."
@@ -1110,7 +1131,7 @@ stage_directory_component()
 
     copy_directory \
         "$source_directory" \
-        "$destination_directory"
+        "$destination_directory" || return 1
 
     record_staged_component \
         "$component_name staged successfully."
@@ -1152,10 +1173,10 @@ stage_file_component()
         return 0
     fi
 
-    copy_file \
+    stage_build_file \
         "$source_file" \
         "$destination_file" \
-        "$destination_mode"
+        "$destination_mode" || return 1
 
     record_staged_component \
         "$component_name staged successfully."
@@ -1188,10 +1209,7 @@ stage_verified_artifact()
     local destination
     local checksum
     local mode
-    local source_hash
-    local staged_hash
     local target
-    local temporary
 
     if [[ ! -f "$planner" || ! -x "$planner" ]]
     then
@@ -1231,18 +1249,6 @@ stage_verified_artifact()
         return 1
     fi
 
-    if ! source_hash="$(sha256sum -- "$trusted_source")"
-    then
-        stage_warning "$component: cannot hash source archive"
-        return 1
-    fi
-
-    if [[ "${source_hash%% *}" != "$trusted_sha256" ]]
-    then
-        stage_warning "$component: source archive SHA-256 mismatch"
-        return 1
-    fi
-
     target="$DAIA_WORKSPACE/$destination"
 
     if [[ "$target" != "$DAIA_IMAGES_TARGET/"* ||
@@ -1259,48 +1265,13 @@ stage_verified_artifact()
         return 1
     fi
 
-    if ! temporary="$(mktemp "$DAIA_IMAGES_TARGET/.daia-artifact.XXXXXXXX")"
+    if ! /usr/bin/python3 -B "$PROJECT_ROOT/build/stage-build-file.py" \
+        "$trusted_source" "$target" "$mode" "$trusted_sha256"
     then
-        stage_warning "$component: cannot create staging temporary"
+        stage_warning "$component: secure verified artifact staging failed"
         return 1
     fi
 
-    if ! cp -- "$trusted_source" "$temporary"
-    then
-        rm -f -- "$temporary"
-        stage_warning "$component: archive copy failed"
-        return 1
-    fi
-
-    if ! staged_hash="$(sha256sum -- "$temporary")"
-    then
-        rm -f -- "$temporary"
-        stage_warning "$component: cannot hash staged archive"
-        return 1
-    fi
-
-    if [[ "${staged_hash%% *}" != "$trusted_sha256" ]]
-    then
-        rm -f -- "$temporary"
-        stage_warning "$component: staged archive SHA-256 mismatch"
-        return 1
-    fi
-
-    if ! chmod 0644 "$temporary"
-    then
-        rm -f -- "$temporary"
-        stage_warning "$component: cannot set archive permissions"
-        return 1
-    fi
-
-    if ! ln -- "$temporary" "$target"
-    then
-        rm -f -- "$temporary"
-        stage_warning "$component: atomic publication failed"
-        return 1
-    fi
-
-    rm -f -- "$temporary"
     record_staged_component "$success_message"
 }
 
@@ -1312,7 +1283,7 @@ stage_offline_components()
         "Docker packages" \
         "$DAIA_ENABLE_DOCKER" \
         "$DAIA_DOCKER_SOURCE_ABS" \
-        "$DAIA_PACKAGES_TARGET/docker"
+        "$DAIA_PACKAGES_TARGET/docker" || return 1
 
     if [[ "$DAIA_ENABLE_OLLAMA" == "true" ]]
     then
@@ -1332,10 +1303,10 @@ stage_offline_components()
             "$DAIA_OLLAMA_SOURCE_ABS" \
             "$DAIA_PACKAGES_TARGET/ollama" || return 1
 
-        copy_file \
+        /usr/bin/python3 -B "$PROJECT_ROOT/build/stage-build-file.py" \
             "$ollama_manifest" \
             "$DAIA_PACKAGES_TARGET/ollama/ollama-release.json" \
-            0644 || return 1
+            0644 --identical-ollama-manifest || return 1
 
         python3 "$ollama_checker" \
             --release-manifest "$DAIA_PACKAGES_TARGET/ollama/ollama-release.json" \
@@ -1355,7 +1326,7 @@ stage_offline_components()
                 "Package dependencies" \
                 "true" \
                 "$DAIA_DEPENDENCIES_SOURCE_ABS" \
-                "$DAIA_PACKAGES_TARGET/dependencies"
+                "$DAIA_PACKAGES_TARGET/dependencies" || return 1
         else
             log_info "No additional offline dependency archives configured."
         fi
@@ -1425,7 +1396,7 @@ stage_offline_components()
         "Default AI model" \
         "$DAIA_ENABLE_DEFAULT_MODEL" \
         "$DAIA_DEFAULT_MODEL_SOURCE_ABS" \
-        "$DAIA_MODELS_TARGET/default"
+        "$DAIA_MODELS_TARGET/default" || return 1
 }
 
 ############################################################
@@ -1457,61 +1428,61 @@ stage_branding()
         "DAIA identity branding" \
         "$DAIA_BRANDING_ENABLED" \
         "$DAIA_BRANDING_IDENTITY_SOURCE" \
-        "$DAIA_BRANDING_TARGET/identity"
+        "$DAIA_BRANDING_TARGET/identity" || return 1
 
     stage_directory_component \
         "DAIA GRUB branding" \
         "$DAIA_BRANDING_ENABLED" \
         "$DAIA_BRANDING_GRUB_SOURCE" \
-        "$DAIA_BRANDING_TARGET/boot/grub"
+        "$DAIA_BRANDING_TARGET/boot/grub" || return 1
 
     stage_directory_component \
         "DAIA Plymouth branding" \
         "$DAIA_BRANDING_ENABLED" \
         "$DAIA_BRANDING_PLYMOUTH_SOURCE" \
-        "$DAIA_BRANDING_TARGET/boot/plymouth"
+        "$DAIA_BRANDING_TARGET/boot/plymouth" || return 1
 
     stage_directory_component \
         "DAIA wallpaper branding" \
         "$DAIA_BRANDING_ENABLED" \
         "$DAIA_BRANDING_WALLPAPER_SOURCE" \
-        "$DAIA_BRANDING_TARGET/desktop/wallpaper"
+        "$DAIA_BRANDING_TARGET/desktop/wallpaper" || return 1
 
     stage_directory_component \
         "DAIA Plasma branding" \
         "$DAIA_BRANDING_ENABLED" \
         "$DAIA_BRANDING_PLASMA_SOURCE" \
-        "$DAIA_BRANDING_TARGET/desktop/plasma"
+        "$DAIA_BRANDING_TARGET/desktop/plasma" || return 1
 
     stage_directory_component \
         "DAIA SDDM branding" \
         "$DAIA_BRANDING_ENABLED" \
         "$DAIA_BRANDING_SDDM_SOURCE" \
-        "$DAIA_BRANDING_TARGET/desktop/sddm"
+        "$DAIA_BRANDING_TARGET/desktop/sddm" || return 1
 
     stage_directory_component \
         "DAIA installer branding" \
         "$DAIA_BRANDING_ENABLED" \
         "$DAIA_BRANDING_INSTALLER_SOURCE" \
-        "$DAIA_BRANDING_TARGET/installer"
+        "$DAIA_BRANDING_TARGET/installer" || return 1
 
     stage_directory_component \
         "DAIA application branding" \
         "$DAIA_BRANDING_ENABLED" \
         "$DAIA_BRANDING_APPLICATION_SOURCE" \
-        "$DAIA_BRANDING_TARGET/application"
+        "$DAIA_BRANDING_TARGET/application" || return 1
 
     stage_file_component \
         "Default wallpaper" \
         "$DAIA_BRANDING_ENABLED" \
         "$DAIA_DEFAULT_WALLPAPER_ABS" \
-        "$DAIA_BRANDING_TARGET/wallpapers/daia-default.png"
+        "$DAIA_BRANDING_TARGET/wallpapers/daia-default.png" || return 1
 
     stage_file_component \
         "DAIA Assistant icon" \
         "$DAIA_BRANDING_ENABLED" \
         "$DAIA_ASSISTANT_ICON_ABS" \
-        "$DAIA_BRANDING_TARGET/icons/daia-assistant.png"
+        "$DAIA_BRANDING_TARGET/icons/daia-assistant.png" || return 1
 }
 
 ############################################################
@@ -1536,7 +1507,7 @@ write_build_information()
 
     log_section "Generating payload metadata"
 
-    build_timestamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    build_timestamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ')" || return 1
 
     {
         printf 'DAIA_NAME=%s\n' "$DAIA_NAME"
@@ -1551,9 +1522,9 @@ write_build_information()
         printf 'DAIA_DESKTOP=%s\n' "$DAIA_DESKTOP_ENVIRONMENT"
         printf 'DAIA_BUILD_TIMESTAMP=%s\n' "$build_timestamp"
         printf 'DAIA_CONFIG_FILE=%s\n' "$DAIA_CONFIG_FILE"
-    } >"$BUILD_INFO_FILE"
+    } >"$BUILD_INFO_FILE" || return 1
 
-    chmod 0644 "$BUILD_INFO_FILE"
+    chmod 0644 "$BUILD_INFO_FILE" || return 1
 
     record_staged_component \
         "Payload build metadata generated."
@@ -1597,8 +1568,8 @@ display_summary()
     local file_count
     local workspace_size
 
-    file_count="$(count_workspace_files)"
-    workspace_size="$(calculate_workspace_size)"
+    file_count="$(count_workspace_files)" || return 1
+    workspace_size="$(calculate_workspace_size)" || return 1
 
     log_header "DAIA Payload Build Summary"
 
@@ -1656,14 +1627,14 @@ main()
     log_info \
         "Building payload for $DAIA_NAME $DAIA_VERSION $DAIA_CODENAME."
 
-    prepare_workspace
-    stage_runtime
-    create_payload_directories
+    prepare_workspace || return 1
+    stage_runtime || return 1
+    create_payload_directories || return 1
     prepare_artifact_planner || return 1
-    stage_offline_components
-    stage_branding
-    write_build_information
-    display_summary
+    stage_offline_components || return 1
+    stage_branding || return 1
+    write_build_information || return 1
+    display_summary || return 1
 
     echo
     log_success "DAIA payload workspace assembled successfully."

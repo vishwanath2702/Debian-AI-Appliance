@@ -2081,14 +2081,75 @@ pub struct Provider {
     pub steps: Vec<PlanStep>,
 }
 
+/// Repository policy for an explicitly selected package.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackageSource {
+    /// Use the normal Debian package selection policy.
+    Stable,
+
+    /// Select the package explicitly from Debian Backports.
+    Backports,
+}
+
+/// A validated package name and its requested repository policy.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PackageSelection {
+    name: String,
+    source: PackageSource,
+}
+
+impl PackageSelection {
+    /// Creates a package selection from a plain Debian package name.
+    ///
+    /// Rejects command-line options, version selectors, suite selectors,
+    /// architecture qualifiers and malformed names.
+    pub fn new(
+        name: impl Into<String>,
+        source: PackageSource,
+    ) -> Result<Self, &'static str> {
+        let name = name.into();
+        let bytes = name.as_bytes();
+
+        let valid = bytes.len() >= 2
+            && (bytes[0].is_ascii_lowercase()
+                || bytes[0].is_ascii_digit())
+            && bytes.iter().all(|byte| {
+                byte.is_ascii_lowercase()
+                    || byte.is_ascii_digit()
+                    || matches!(*byte, b'+' | b'-' | b'.')
+            });
+
+        if !valid {
+            return Err("invalid Debian package name");
+        }
+
+        Ok(Self { name, source })
+    }
+
+    /// Returns the validated package name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Returns the explicitly requested repository policy.
+    #[must_use]
+    pub const fn source(&self) -> PackageSource {
+        self.source
+    }
+}
+
 /// A named collection of operating-system packages.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackageManifest {
     /// Logical name used to reference this manifest.
     pub name: String,
 
-    /// Packages installed by this manifest.
+    /// Packages selected through normal Debian policy.
     pub packages: Vec<String>,
+
+    /// Explicitly selected Backports packages.
+    backports: Vec<PackageSelection>,
 }
 
 impl PackageManifest {
@@ -2098,7 +2159,69 @@ impl PackageManifest {
         Self {
             name: name.into(),
             packages,
+            backports: Vec::new(),
         }
+    }
+
+    /// Attaches explicitly selected Backports packages.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid, duplicated or conflicting package selections.
+    pub fn with_backports(
+        mut self,
+        selections: Vec<PackageSelection>,
+    ) -> Result<Self, &'static str> {
+        self.backports = selections;
+        self.validate_backports()?;
+        Ok(self)
+    }
+
+    /// Returns explicitly selected Backports packages.
+    #[must_use]
+    pub fn backports(&self) -> &[PackageSelection] {
+        &self.backports
+    }
+
+    /// Validates repository selections before package realization.
+    ///
+    /// # Errors
+    ///
+    /// Rejects mixed manifests containing invalid or conflicting selections.
+    pub fn validate_backports(&self) -> Result<(), &'static str> {
+        if self.backports.is_empty() {
+            return Ok(());
+        }
+
+        let mut seen = std::collections::HashSet::new();
+
+        for name in &self.packages {
+            PackageSelection::new(name.as_str(), PackageSource::Stable)?;
+
+            if !seen.insert(name.as_str()) {
+                return Err("duplicate stable package");
+            }
+        }
+
+        for selection in &self.backports {
+            if selection.source() != PackageSource::Backports {
+                return Err("invalid Backports repository selection");
+            }
+
+            if !seen.insert(selection.name()) {
+                return Err("duplicate or conflicting package selection");
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Returns all required package names without APT suite selectors.
+    pub fn package_names(&self) -> impl Iterator<Item = &str> + '_ {
+        self.packages
+            .iter()
+            .map(String::as_str)
+            .chain(self.backports.iter().map(PackageSelection::name))
     }
 
     /// Returns the manifest name.
@@ -3335,5 +3458,197 @@ mod tests {
         );
 
         assert_eq!(service_step.to_string(), "Enable service: display-manager");
+    }
+}
+
+#[cfg(test)]
+mod package_source_tests {
+    use super::{PackageSelection, PackageSource};
+
+    #[test]
+    fn stable_selection_preserves_package_name() {
+        let package = PackageSelection::new(
+            "bluez",
+            PackageSource::Stable,
+        )
+        .expect("valid stable package");
+
+        assert_eq!(package.name(), "bluez");
+        assert_eq!(package.source(), PackageSource::Stable);
+    }
+
+    #[test]
+    fn backports_selection_preserves_repository_policy() {
+        let package = PackageSelection::new(
+            "firmware-iwlwifi",
+            PackageSource::Backports,
+        )
+        .expect("valid backports package");
+
+        assert_eq!(package.name(), "firmware-iwlwifi");
+        assert_eq!(package.source(), PackageSource::Backports);
+    }
+
+    #[test]
+    fn repository_policy_is_part_of_selection_identity() {
+        let stable = PackageSelection::new(
+            "bluez",
+            PackageSource::Stable,
+        )
+        .unwrap();
+
+        let backports = PackageSelection::new(
+            "bluez",
+            PackageSource::Backports,
+        )
+        .unwrap();
+
+        assert_ne!(stable, backports);
+    }
+
+    #[test]
+    fn accepts_valid_debian_package_names() {
+        for name in [
+            "bluez",
+            "libstdc++6",
+            "python3.13",
+            "linux-image-amd64",
+            "7zip",
+        ] {
+            for source in [
+                PackageSource::Stable,
+                PackageSource::Backports,
+            ] {
+                assert!(
+                    PackageSelection::new(name, source).is_ok(),
+                    "valid package rejected: {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_unsafe_package_names_for_both_sources() {
+        for name in [
+            "",
+            "a",
+            "-package",
+            "--allow-unauthenticated",
+            "package/testing",
+            "package=1.0",
+            "package:amd64",
+            "package;id",
+            "package\nother",
+            "package name",
+            " package",
+            "package ",
+            "../package",
+            "Package",
+            "packagé",
+        ] {
+            for source in [
+                PackageSource::Stable,
+                PackageSource::Backports,
+            ] {
+                assert!(
+                    PackageSelection::new(name, source).is_err(),
+                    "invalid package accepted: {name:?}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod backports_manifest_tests {
+    use super::{PackageManifest, PackageSelection, PackageSource};
+
+    #[test]
+    fn stable_manifest_preserves_existing_behavior() {
+        let manifest = PackageManifest::new(
+            "desktop",
+            vec!["bluez".to_owned()],
+        );
+
+        assert!(manifest.backports().is_empty());
+        assert_eq!(manifest.packages(), &["bluez".to_owned()]);
+        assert_eq!(manifest.package_names().collect::<Vec<_>>(), vec!["bluez"]);
+    }
+
+    #[test]
+    fn mixed_manifest_preserves_repository_identity() {
+        let selection = PackageSelection::new(
+            "firmware-iwlwifi",
+            PackageSource::Backports,
+        )
+        .unwrap();
+
+        let manifest = PackageManifest::new(
+            "desktop",
+            vec!["bluez".to_owned()],
+        )
+        .with_backports(vec![selection])
+        .unwrap();
+
+        assert_eq!(manifest.backports().len(), 1);
+        assert_eq!(
+            manifest.backports()[0].source(),
+            PackageSource::Backports,
+        );
+
+        assert_eq!(
+            manifest.package_names().collect::<Vec<_>>(),
+            vec!["bluez", "firmware-iwlwifi"],
+        );
+    }
+
+    #[test]
+    fn mixed_manifest_rejects_conflicting_sources() {
+        let selection = PackageSelection::new(
+            "bluez",
+            PackageSource::Backports,
+        )
+        .unwrap();
+
+        assert!(
+            PackageManifest::new("desktop", vec!["bluez".to_owned()])
+                .with_backports(vec![selection])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn backports_collection_rejects_stable_selection() {
+        let selection = PackageSelection::new(
+            "bluez",
+            PackageSource::Stable,
+        )
+        .unwrap();
+
+        assert!(
+            PackageManifest::new("desktop", Vec::new())
+                .with_backports(vec![selection])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn realization_revalidates_public_stable_packages() {
+        let selection = PackageSelection::new(
+            "firmware-iwlwifi",
+            PackageSource::Backports,
+        )
+        .unwrap();
+
+        let mut manifest = PackageManifest::new(
+            "desktop",
+            vec!["bluez".to_owned()],
+        )
+        .with_backports(vec![selection])
+        .unwrap();
+
+        manifest.packages.push("firmware-iwlwifi".to_owned());
+
+        assert!(manifest.validate_backports().is_err());
     }
 }

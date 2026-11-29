@@ -17,7 +17,8 @@ IMAGE = (
 
 class InstallRecoveryTests(unittest.TestCase):
     def run_case(self, *, exists=False, state="created",
-                 trusted=True, start=True, registration=True):
+                 trusted=True, start=True, registration=True,
+                 retrieval=True, middleware=True):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             log = folder / "actions.log"
@@ -36,7 +37,11 @@ class InstallRecoveryTests(unittest.TestCase):
                 'echo "helper:$1" >> "$ACTION_LOG"\n'
                 'if [ "$1" = "--verify-identity" ] && '
                 '[ "$MOCK_TRUSTED" != yes ]; then exit 1; fi\n'
-                'if [ "$1" = "--verify-running" ]; then\n'
+                'if [ "$1" = "--verify-retrieval" ]; then\n'
+                '  [ "$MOCK_RETRIEVAL" = yes ]; exit $?\n'
+                'elif [ "$1" = "--verify-middleware" ]; then\n'
+                '  [ "$MOCK_MIDDLEWARE" = yes ]; exit $?\n'
+                'elif [ "$1" = "--verify-running" ]; then\n'
                 '  printf "%s\\n" "$2"\n'
                 'elif [ "$1" = "--verify-identity" ]; then\n'
                 '  printf "%s\\n" "$2"\n'
@@ -55,12 +60,12 @@ class InstallRecoveryTests(unittest.TestCase):
             install = "openwebui_install() {" + install
             # Test-only root simulation. Production root guard is untouched.
             self.assertEqual(
-                install.count('[[ "$EUID" -ne 0 ]] ||'), 1
+                install.count('[[ "$EUID" -ne 0 ]] ||'), 2
             )
             install = install.replace(
                 '[[ "$EUID" -ne 0 ]] ||',
                 '[[ "$MOCK_ROOT" != yes ]] ||',
-                1,
+                2,
             )
             install = install.replace(
                 "/usr/libexec/daia-openwebui-rag-authorize",
@@ -131,6 +136,8 @@ openwebui_install
                 "MOCK_IMAGE": IMAGE,
                 "MOCK_TRUSTED": "yes" if trusted else "no",
                 "MOCK_START": "yes" if start else "no",
+                "MOCK_RETRIEVAL": "yes" if retrieval else "no",
+                "MOCK_MIDDLEWARE": "yes" if middleware else "no",
                 "MOCK_REGISTRATION": (
                     "yes" if registration else "no"
                 ),
@@ -183,6 +190,20 @@ openwebui_install
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(a.startswith("start:") for a in actions))
         self.assertFalse(any(a.startswith("docker:load") for a in actions))
+
+    def test_retrieval_failure_blocks_creation_and_start(self):
+        result, actions = self.run_case(retrieval=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("helper:--verify-retrieval", actions)
+        self.assertNotIn("docker:container:create", actions)
+        self.assertFalse(any(a.startswith("start:") for a in actions))
+
+    def test_middleware_failure_blocks_creation_and_start(self):
+        result, actions = self.run_case(middleware=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("helper:--verify-middleware", actions)
+        self.assertNotIn("docker:container:create", actions)
+        self.assertFalse(any(a.startswith("start:") for a in actions))
 
     def test_registration_failure_blocks_start(self):
         result, actions = self.run_case(registration=False)

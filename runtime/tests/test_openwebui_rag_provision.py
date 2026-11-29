@@ -164,7 +164,7 @@ class CredentialSecurityTests(unittest.TestCase):
         )
         self.addCleanup(os.close, self.directory_fd)
 
-    def write_secret(self, data=b"valid_password_123", mode=0o600):
+    def write_secret(self, data=b'Loom_test_credential_0123456789_abcd', mode=0o600):
         import os
 
         path = self.directory / module.SECRET_NAME
@@ -178,7 +178,10 @@ class CredentialSecurityTests(unittest.TestCase):
         if os.geteuid() != 0:
             self.skipTest("Requires root-owned test fixture")
         self.write_secret()
-        self.assertTrue(module.validate_secret(self.directory_fd))
+        self.assertEqual(
+            module.validate_secret(self.directory_fd),
+            b'Loom_test_credential_0123456789_abcd',
+        )
 
     def test_rejects_world_readable_secret(self):
         self.write_secret(mode=0o644)
@@ -186,7 +189,7 @@ class CredentialSecurityTests(unittest.TestCase):
             module.validate_secret(self.directory_fd)
 
     def test_rejects_malformed_secret(self):
-        self.write_secret(b"invalid password with spaces")
+        self.write_secret(b'invalid password with spaces aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
         with self.assertRaises(module.ProvisioningError):
             module.validate_secret(self.directory_fd)
 
@@ -199,7 +202,7 @@ class CredentialSecurityTests(unittest.TestCase):
         import os
 
         target = self.directory / "target"
-        target.write_bytes(b"valid_password_123")
+        target.write_bytes(b'Loom_test_credential_0123456789_abcd')
         os.symlink(target, self.directory / module.SECRET_NAME)
 
         with self.assertRaises(OSError):
@@ -224,6 +227,31 @@ class CredentialSecurityTests(unittest.TestCase):
         with self.assertRaises(module.ProvisioningError):
             module.validate_secret(self.directory_fd)
 
+    def test_rejects_current_nonroot_owner(self):
+        import os
+
+        if os.geteuid() == 0:
+            self.skipTest("Requires ordinary non-root execution")
+
+        path = self.write_secret()
+        info = path.stat()
+
+        self.assertNotEqual(info.st_uid, 0)
+        self.assertEqual(info.st_mode & 0o777, 0o600)
+        self.assertEqual(info.st_nlink, 1)
+        self.assertGreaterEqual(info.st_size, 32)
+
+        with self.assertRaisesRegex(
+            module.ProvisioningError,
+            "Unsafe application credential",
+        ):
+            module.validate_secret(self.directory_fd)
+
+    def test_rejects_short_secret(self):
+        self.write_secret(b"a" * 31)
+        with self.assertRaises(module.ProvisioningError):
+            module.validate_secret(self.directory_fd)
+
     def test_rejects_wrong_owner(self):
         import os
 
@@ -231,6 +259,21 @@ class CredentialSecurityTests(unittest.TestCase):
             self.skipTest("Requires root to change file ownership")
 
         path = self.write_secret()
+        def mapped(filename, identity):
+            for line in Path(filename).read_text().splitlines():
+                inside, outside, length = map(int, line.split())
+                if inside <= identity < inside + length:
+                    return True
+            return False
+
+        if not (
+            mapped("/proc/self/uid_map", 65534)
+            and mapped("/proc/self/gid_map", 65534)
+        ):
+            self.skipTest(
+                "Requested UID/GID unavailable in isolated namespace"
+            )
+
         os.chown(path, 65534, 65534)
 
         with self.assertRaises(module.ProvisioningError):

@@ -24,7 +24,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
 
-        return run_restricted_model_list(device);
+        return run_restricted_model_list(device, arguments.len() == 3);
     }
 
     if is_model_recovery_status_request(&arguments) {
@@ -178,8 +178,16 @@ fn model_recovery_record_status(
 fn run_restricted_model_resume(model_name: &str) -> ExitCode {
     use std::path::Path;
 
-    if let Err(error) = validate_privileged_model_destination() {
-        eprintln!("Model recovery destination security check failed: {error}");
+    let _import_lock = match lock_model_destination() {
+        Ok(lock) => lock,
+        Err(error) => {
+            eprintln!("Model recovery security check failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    if let Err(error) = engine::RestrictedOllamaRunner::ensure_model_name_available(model_name) {
+        eprintln!("{error}");
         return ExitCode::FAILURE;
     }
 
@@ -196,10 +204,11 @@ fn run_restricted_model_resume(model_name: &str) -> ExitCode {
 }
 
 fn is_model_list_request(arguments: &[std::ffi::OsString]) -> bool {
-    arguments.len() == 2 && arguments[0] == "list-models"
+    (arguments.len() == 2 || (arguments.len() == 3 && arguments[2] == "--json"))
+        && arguments[0] == "list-models"
 }
 
-fn run_restricted_model_list(device: &str) -> ExitCode {
+fn run_restricted_model_list(device: &str, json: bool) -> ExitCode {
     use std::path::Path;
 
     let inspector = inspector::LinuxContentVolumeInspector::new()
@@ -217,11 +226,42 @@ fn run_restricted_model_list(device: &str) -> ExitCode {
     match application::discover_models_on_fresh_volume_with(&inspector, &mounter, Path::new(device))
     {
         Ok(report) => {
-            for discovered in report.models {
-                if let Some(filename) = discovered.item.path().file_name() {
-                    println!("{}", filename.to_string_lossy());
+            if json {
+                let mut entries = Vec::new();
+
+                for discovered in report.models {
+                    let Some(filename) = discovered
+                        .item
+                        .path()
+                        .file_name()
+                        .and_then(|filename| filename.to_str())
+                    else {
+                        eprintln!("Invalid GGUF filename encoding");
+                        return ExitCode::FAILURE;
+                    };
+
+                    if validate_gguf_filename(filename).is_err() {
+                        eprintln!("Invalid GGUF filename");
+                        return ExitCode::FAILURE;
+                    }
+
+                    let model_name = discovered.metadata.name().filter(|name| name.len() <= 255);
+
+                    entries.push(serde_json::json!({
+                        "filename": filename,
+                        "name": model_name,
+                    }));
+                }
+
+                println!("{}", serde_json::Value::Array(entries));
+            } else {
+                for discovered in report.models {
+                    if let Some(filename) = discovered.item.path().file_name() {
+                        println!("{}", filename.to_string_lossy());
+                    }
                 }
             }
+
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -253,8 +293,16 @@ fn run_restricted_model_import(
 
     use inspector::ContentVolumeInspector;
 
-    if let Err(error) = validate_privileged_model_destination() {
-        eprintln!("Model import destination security check failed: {error}");
+    let _import_lock = match lock_model_destination() {
+        Ok(lock) => lock,
+        Err(error) => {
+            eprintln!("Model import security check failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    if let Err(error) = engine::RestrictedOllamaRunner::ensure_model_name_available(model_name) {
+        eprintln!("{error}");
         return ExitCode::FAILURE;
     }
 
@@ -332,11 +380,35 @@ fn run_restricted_model_import(
 }
 
 #[allow(dead_code)]
-fn validate_privileged_model_destination() -> Result<(), String> {
-    validate_privileged_directory(std::path::Path::new("/var/lib/daia/content"))
+fn lock_model_destination() -> Result<std::os::fd::OwnedFd, String> {
+    let directory = open_privileged_directory(
+        std::path::Path::new("/var/lib/daia/content"),
+    )?;
+
+    lock_import_directory(directory)
 }
 
+fn lock_import_directory(
+    directory: std::os::fd::OwnedFd,
+) -> Result<std::os::fd::OwnedFd, String> {
+    use rustix::fs::{FlockOperation, flock};
+
+    flock(&directory, FlockOperation::NonBlockingLockExclusive)
+        .map_err(|error| {
+            format!("Cannot acquire exclusive model import/recovery lock: {error}")
+        })?;
+
+    Ok(directory)
+}
+
+#[cfg(test)]
 fn validate_privileged_directory(path: &std::path::Path) -> Result<(), String> {
+    open_privileged_directory(path).map(|_| ())
+}
+
+fn open_privileged_directory(
+    path: &std::path::Path,
+) -> Result<std::os::fd::OwnedFd, String> {
     use rustix::fs::{Mode, OFlags};
     use std::path::Component;
 
@@ -380,7 +452,7 @@ fn validate_privileged_directory(path: &std::path::Path) -> Result<(), String> {
         }
     }
 
-    Ok(())
+    Ok(directory)
 }
 
 fn is_root() -> bool {
@@ -455,9 +527,77 @@ fn validate_device_path(device: &str) -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn import_directory_lock_excludes_concurrent_operations() {
+        use rustix::fs::{Mode, OFlags, open};
+
+        let temporary = tempfile::tempdir()
+            .expect("private directory");
+
+        let flags = OFlags::RDONLY
+            | OFlags::DIRECTORY
+            | OFlags::NOFOLLOW
+            | OFlags::CLOEXEC;
+
+        let acquire = || {
+            let directory = open(
+                temporary.path(),
+                flags,
+                Mode::empty(),
+            ).expect("open private directory");
+
+            super::lock_import_directory(directory)
+        };
+
+        let first = acquire().expect("first import lock");
+
+        assert!(acquire().is_err(), "concurrent import must be blocked");
+
+        drop(first);
+
+        assert!(acquire().is_ok(), "lock must be released after operation");
+    }
+
     use super::{
         validate_argument_count, validate_device_path, validate_gguf_filename, validate_model_name,
     };
+
+    #[test]
+    fn structured_discovery_requires_exact_json_option() {
+        use std::ffi::OsString;
+
+        let args = |items: &[&str]| {
+            items
+                .iter()
+                .map(|item| OsString::from(*item))
+                .collect::<Vec<_>>()
+        };
+
+        assert!(super::is_model_list_request(&args(&[
+            "list-models",
+            "/dev/sdb1",
+            "--json"
+        ])));
+
+        assert!(super::is_model_list_request(&args(&[
+            "list-models",
+            "/dev/sdb1"
+        ])));
+
+        assert!(!super::is_model_list_request(&args(&[
+            "list-models",
+            "/dev/sdb1",
+            "--invalid"
+        ])));
+
+        assert!(!super::is_model_list_request(&args(&[
+            "list-models",
+            "/dev/sdb1",
+            "--json",
+            "extra"
+        ])));
+    }
 
     #[test]
     fn model_import_registration_protocol_reports_phase() {

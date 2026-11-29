@@ -155,25 +155,12 @@ impl MmdebstrapBootstrapper {
 
     #[must_use]
     pub fn sudo_command(&self, context: &BuildContext) -> Command {
+        let direct = self.command(context);
         let mut command = Command::new("sudo");
 
         command
-            .arg("mmdebstrap")
-            .arg("--mode=root")
-            .arg("--skip=check/empty")
-            .arg(format!("--include={}", BOOTSTRAP_PACKAGES.join(",")))
-            .arg(format!("--variant={}", context.bootstrap().variant()))
-            .arg(format!(
-                "--architectures={}",
-                context.bootstrap().architecture()
-            ))
-            .arg(format!(
-                "--components={}",
-                context.bootstrap().components().join(",")
-            ))
-            .arg(context.bootstrap().release())
-            .arg(context.rootfs())
-            .arg(context.bootstrap().mirror());
+            .arg(direct.get_program())
+            .args(direct.get_args());
 
         command
     }
@@ -255,6 +242,24 @@ mod tests {
             "registry/assets",
             config,
         )
+    }
+
+    #[test]
+    fn sudo_bootstrap_preserves_direct_command_arguments() {
+        let bootstrapper = MmdebstrapBootstrapper::new();
+        let context = test_context();
+        let direct = bootstrapper.command(&context);
+        let sudo = bootstrapper.sudo_command(&context);
+
+        assert_eq!(sudo.get_program(), OsStr::new("sudo"));
+
+        let mut expected = vec![direct.get_program()];
+        expected.extend(direct.get_args());
+
+        assert_eq!(
+            sudo.get_args().collect::<Vec<_>>(),
+            expected
+        );
     }
 
     #[test]

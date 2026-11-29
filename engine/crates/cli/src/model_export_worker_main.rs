@@ -44,6 +44,18 @@ mod worker_connection_tests {
         let error = engine::export_ipc::verify_export_root_peer(&connection).unwrap_err();
 
         assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(
+            error.to_string(),
+            "export IPC peer is not a privileged broker"
+        );
+
+        let error = handle_export_connection(&connection).unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(
+            error.to_string(),
+            "export IPC peer is not a privileged broker"
+        );
     }
 }
 

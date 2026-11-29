@@ -96,11 +96,11 @@ def verify(evidence_directory, iso_path=None):
             )
 
 
-    # Pinned Debian 13.7.0 evidence, authenticated in Step 0837.
+    # Pinned Debian 13.8.0 evidence, authenticated in Step 1565.
     # Reject changes including trailing data, then verify with GPG.
     expected_evidence = {
-        "SHA256SUMS": "de6d320c52b0fa02787e4a6f58115ace89f821865baaeba86115c723f34cbab4",
-        "SHA256SUMS.sign": "44e770b3d78c23ae581a9c3153d12b948190c1b9dcfc6d64972a192d2c442ca9",
+        "SHA256SUMS": "d83c76727f9ff6ed6a021ff3c428166093acc5489181f06969ecb3d113b2f8f8",
+        "SHA256SUMS.sign": "8e616f33d1182ebbae3533f2a59e7dca2b0afc7345fbeb1f2a3283e9b7e1c754",
     }
     for item in (checksums, signature):
         actual = hashlib.sha256(item.read_bytes()).hexdigest()

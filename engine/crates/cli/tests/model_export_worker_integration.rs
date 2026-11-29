@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[test]
-fn worker_rejects_real_socket_connection_without_exporting() {
+fn worker_rejects_missing_staging_configuration_without_exporting() {
     use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 
     let directory = tempfile::tempdir().unwrap();
@@ -26,6 +26,7 @@ fn worker_rejects_real_socket_connection_without_exporting() {
     let child_stdin = Stdio::from(rustix::io::dup(&listener).unwrap());
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_daia-model-export-worker"))
+        .env_remove("STATE_DIRECTORY")
         .stdin(child_stdin)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -52,9 +53,8 @@ fn worker_rejects_real_socket_connection_without_exporting() {
             let stderr = String::from_utf8_lossy(&output.stderr);
 
             assert!(
-                stderr.contains("export IPC peer is not a privileged broker")
-                    || stderr.contains("DAIA Model Export operations remain disabled")
-                    || stderr.contains("missing systemd STATE_DIRECTORY"),
+                stderr.trim()
+                    == "DAIA Model Export worker: invalid staging directory: missing systemd STATE_DIRECTORY",
                 "worker failed for an unexpected reason: {stderr}"
             );
             break;

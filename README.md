@@ -71,7 +71,7 @@ bash builder.sh build laptop
 
 The preparation workflow checks required build tools, offline assets, integrity metadata, Debian source ISO provenance, and offline Rust dependency resolution. The verified development-desktop checkpoint completed successfully.
 
-The build workflow uses a pinned Debian 13.7.0 (Trixie) amd64 netinst ISO. When that ISO is missing, its acquisition requires locally available signed release evidence and explicit, per-invocation user approval. Network access and automatic upgrades are not silently authorized.
+The build workflow uses a pinned Debian 13.8.0 (Trixie) amd64 netinst ISO. When that ISO is missing, its acquisition requires locally available signed release evidence and explicit, per-invocation user approval. Network access and automatic upgrades are not silently authorized.
 
 Acquisition of other missing application assets is not yet implemented. Those assets must already be available and pass the applicable verification checks.
 

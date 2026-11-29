@@ -232,29 +232,8 @@ mod tests {
     }
 
     fn create_fake_xorriso(path: &Path) {
-        fs::write(
-            path,
-            concat!(
-                "#!/bin/sh\n",
-                "if [ \"$1\" = \"--version\" ]; then\n",
-                "    exit 0\n",
-                "fi\n",
-                "while [ \"$#\" -gt 0 ]; do\n",
-                "    if [ \"$1\" = \"-o\" ]; then\n",
-                "        shift\n",
-                "        : > \"$1\"\n",
-                "        exit 0\n",
-                "    fi\n",
-                "    shift\n",
-                "done\n",
-                "exit 2\n",
-            ),
-        )
-        .unwrap();
-
-        let mut permissions = fs::metadata(path).unwrap().permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(path, permissions).unwrap();
+        fs::write(path, include_str!("test_xorriso.sh")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     }
     fn create_fake_mksquashfs(path: &Path) {
         fs::write(
@@ -284,6 +263,9 @@ mod tests {
         let output_iso = temp.path().join("output").join("image.iso");
         let fake_mksquashfs = temp.path().join("mksquashfs");
         let fake_xorriso = temp.path().join("xorriso");
+        let fake_grub = temp.path().join("grub-mkrescue");
+        fs::write(&fake_grub, include_str!("test_grub_mkrescue.sh")).unwrap();
+        fs::set_permissions(&fake_grub, fs::Permissions::from_mode(0o755)).unwrap();
 
         fs::write(&source_iso, b"source ISO").unwrap();
         create_fake_mksquashfs(&fake_mksquashfs);
@@ -300,6 +282,7 @@ mod tests {
         .with_iso_inspector(TestIsoInspector);
 
         backend.privileged_squashfs = false;
+        backend.grub_mkrescue_command = fake_grub;
 
         let boot_directory = backend.rootfs().join("boot");
 

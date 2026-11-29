@@ -28,7 +28,7 @@ class TrustedConfigurationTests(unittest.TestCase):
     def test_builder_destination_and_mode(self):
         builder = BUILDER.read_text()
         pattern = (
-            r'copy_file\s+\\\s*'
+            r'stage_build_file\s+\\\s*'
             r'"\$DAIA_CONFIG_FILE"\s+\\\s*'
             r'"\$DAIA_CONFIG_TARGET/pragna\.conf"\s+\\\s*'
             r'0644'

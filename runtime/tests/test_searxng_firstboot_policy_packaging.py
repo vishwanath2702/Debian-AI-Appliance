@@ -66,7 +66,7 @@ class PackagingTests(unittest.TestCase):
         i = matches[0]
         self.assertEqual(
             self.lines[i - 1].strip(),
-            "copy_file " + chr(92),
+            "stage_build_file " + chr(92),
         )
         self.assertEqual(
             self.lines[i + 2].strip(),

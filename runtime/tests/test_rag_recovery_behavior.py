@@ -101,6 +101,17 @@ class RecoveryBehaviorTests(unittest.TestCase):
                 directory.mkdir()
 
             script = RECOVERY.read_text()
+            self.assertEqual(
+                script.count('sys.path.insert(0, "/opt/daia")'), 1
+            )
+            script = script.replace(
+                'sys.path.insert(0, "/opt/daia")',
+                'sys.path.insert(0, ' + repr(str(modules)) + ')',
+                1,
+            )
+            fixture = modules / "searxng_config.py"
+            fixture.write_text('def enabled():\n    return False\n')
+            compile(fixture.read_text(), str(fixture), "exec")
             self.assertIn(
                 "readonly MODULE_ROOT=/opt/daia/modules", script
             )

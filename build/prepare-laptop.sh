@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Prevent group/other-writable newly created payload paths.
+umask 022
+
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # Interactive setup is available only for direct terminal use.
@@ -343,7 +346,7 @@ else
 fi
 printf 'PINNED_DEBIAN_ISO_CHECK=PASS\n'
 printf '=== SIGNED DEBIAN PROVENANCE CHECK ===\n'
-DAIA_DEBIAN_EVIDENCE_DIR="${DAIA_DEBIAN_EVIDENCE_DIR:-$ROOT/iso/debian-13.7.0-evidence}"
+DAIA_DEBIAN_EVIDENCE_DIR="${DAIA_DEBIAN_EVIDENCE_DIR:-$ROOT/iso/debian-13.8.0-evidence}"
 
 if [[ -n "${DAIA_SOURCE_ISO:-}" ]]; then
     if ! python3 "$ROOT/build/check-debian-signature.py" \

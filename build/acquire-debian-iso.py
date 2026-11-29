@@ -25,8 +25,8 @@ MANIFEST = ROOT / "build/debian-release.json"
 
 MAX_BYTES = 1024 * 1024 * 1024
 CHUNK = 1024 * 1024
-PINNED_RELEASE = "13.7.0"
-PINNED_FILENAME = "debian-13.7.0-amd64-netinst.iso"
+PINNED_RELEASE = "13.8.0"
+PINNED_FILENAME = "debian-13.8.0-amd64-netinst.iso"
 
 def report(message):
     print(message, flush=True)
@@ -74,7 +74,7 @@ def validate_url(url, filename):
     parsed = urlsplit(url)
 
     expected_path = (
-        "/cdimage/archive/13.7.0/amd64/iso-cd/"
+        "/cdimage/archive/13.8.0/amd64/iso-cd/"
         + PINNED_FILENAME
     )
 
@@ -435,7 +435,7 @@ def main():
     destination = ROOT / "iso" / data["filename"]
     evidence = Path(
         args.evidence_dir
-        or ROOT / "iso/debian-13.7.0-evidence"
+        or ROOT / "iso/debian-13.8.0-evidence"
     )
 
     report(

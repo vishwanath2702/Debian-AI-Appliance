@@ -31,7 +31,7 @@ ensure_directory()
     local directory_path="$1"
     local directory_mode="${2:-0755}"
 
-    mkdir -p "$directory_path"
+    mkdir -p "$directory_path" || return 1
     chmod "$directory_mode" "$directory_path"
 }
 
@@ -61,10 +61,10 @@ copy_file()
         return 1
     fi
 
-    destination_directory="$(dirname "$destination_file")"
+    destination_directory="$(dirname "$destination_file")" || return 1
 
-    mkdir -p "$destination_directory"
-    cp "$source_file" "$destination_file"
+    mkdir -p "$destination_directory" || return 1
+    cp "$source_file" "$destination_file" || return 1
     chmod "$destination_mode" "$destination_file"
 }
 
@@ -92,10 +92,10 @@ copy_directory()
         return 1
     fi
 
-    destination_parent="$(dirname "$destination_directory")"
+    destination_parent="$(dirname "$destination_directory")" || return 1
 
-    mkdir -p "$destination_parent"
-    rm -rf "$destination_directory"
+    mkdir -p "$destination_parent" || return 1
+    rm -rf "$destination_directory" || return 1
     cp -R "$source_directory" "$destination_directory"
 }
 
@@ -138,9 +138,9 @@ create_symbolic_link()
     local link_path="$2"
     local link_directory
 
-    link_directory="$(dirname "$link_path")"
+    link_directory="$(dirname "$link_path")" || return 1
 
-    mkdir -p "$link_directory"
+    mkdir -p "$link_directory" || return 1
     ln -sfn "$link_target" "$link_path"
 }
 

@@ -19,8 +19,8 @@ class RecommendationTests(unittest.TestCase):
             installed = window.centralWidget().widget(0)
             self.assertEqual(installed.recommendation_table.rowCount(), 0)
             self.assertTrue(installed.recommend_button.isEnabled())
-            self.assertEqual([window.centralWidget().tabText(i) for i in range(3)],
-                             ["Installed", "Import", "Export"])
+            self.assertEqual([window.centralWidget().tabText(i) for i in range(window.centralWidget().count())],
+                             ["Installed", "Import"])
         finally:
             window.close()
 if __name__ == "__main__":

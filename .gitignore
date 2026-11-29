@@ -11,10 +11,16 @@
 build/
 !/build/
 build/*
+!build/prepare-whichllm-runtime.py
+!build/verify-openwebui-middleware.py
+!build/verify-openwebui-rag-module.py
+!build/stage-runtime-tree.py
+!build/stage-build-file.py
 !/build/prepare-laptop.sh
 !build/check-ollama-release.py
 !build/ollama-release.json
 !/build/fetch-docker-packages.sh
+!/build/docker-target-acquire.py
 !/build/fetch-ollama.sh
 !/build/prepare-package-state.sh
 
@@ -83,9 +89,32 @@ __pycache__/
 
 # Downloaded Debian release evidence remains outside Git.
 /iso/debian-13.7.0-evidence/
+/iso/debian-13.8.0-evidence/
 !/build/laptop-acquisition.json
 !/build/plan-laptop-acquisition.py
 !/build/check-laptop-permissions.py
 
 # Loom Debian acquisition helper
 !/build/acquire-debian-iso.py
+
+# Verified Loom build regression sources
+!build/tests/test_oci_acquisition_assembly.py
+!build/tests/test_oci_acquisition_entrypoint.py
+!build/tests/test_oci_anonymous_token_acquisition.py
+!build/tests/test_oci_archive_assembly.py
+!build/tests/test_oci_blob_orchestration.py
+!build/tests/test_oci_cli.py
+!build/tests/test_oci_descriptor_pinning.py
+!build/tests/test_oci_existing_blob_verification.py
+!build/tests/test_oci_layer_stream_writer.py
+!build/tests/test_oci_manifest_resolution.py
+!build/tests/test_oci_manifest_trust_boundary.py
+!build/tests/test_oci_retry_orchestration.py
+!build/tests/test_oci_staged_blob_open.py
+!build/tests/test_oci_staging_assembly_handoff.py
+!build/tests/test_oci_staging_replacement_race.py
+!build/tests/test_oci_verified_descriptor_handoff.py
+!build/tests/test_openwebui_full_staging.py
+!build/tests/test_pgvector_full_staging.py
+!build/tests/test_pgvector_offline_packaging_integration.py
+!build/tests/test_pgvector_shell_staging.py

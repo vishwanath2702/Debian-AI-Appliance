@@ -86,7 +86,7 @@ class InitializerPackagingTests(unittest.TestCase):
         ).read_text()
 
         pattern = re.compile(
-            r"copy_file\s*\\\n"
+            r"stage_build_file\s*\\\n"
             r'\s*"\$DAIA_RUNTIME_SOURCE/modules/searxng_initialize\.py"\s*\\\n'
             r'\s*"\$DAIA_ROOT_TARGET/searxng_initialize\.py"\s*\\\n'
             r"\s*0644\s*\|\|\s*return\s+1"

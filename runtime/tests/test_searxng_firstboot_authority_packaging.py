@@ -36,7 +36,7 @@ class AuthorityPackagingTests(unittest.TestCase):
 
     def test_copy_mode(self):
         expected = (
-            '        copy_file \\\n'
+            '        stage_build_file \\\n'
             '            "$DAIA_RUNTIME_SOURCE/' + ENTRY + '" \\\n'
             '            "$DAIA_ROOT_TARGET/searxng_firstboot_authority.py" \\\n'
             '            0644 || return 1'

@@ -72,7 +72,7 @@ class SearxngPackagingTests(unittest.TestCase):
                         "$DAIA_WORKSPACE/usr/libexec/" + destination
                     )
                 expected = (
-                    'copy_file \\\n'
+                    'stage_build_file \\\n'
                     f'            "$DAIA_RUNTIME_SOURCE/{source}" \\\n'
                     f'            "{destination_path}" \\\n'
                     f'            {mode} || return 1'

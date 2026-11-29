@@ -1,5 +1,6 @@
 """Regression tests for quotation passage-quality ranking."""
 import ast
+import hashlib
 import subprocess
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = Path("/tmp/daia-openwebui-rag-1011/app/backend/open_webui/retrieval/utils.py")
+SOURCE = ROOT / "payload/patches/open-webui/v0.13.0/patched-utils.py"
 PATCH = ROOT / "payload/patches/open-webui/v0.13.0/retrieval-utils.patch"
 REL = Path("app/backend/open_webui/retrieval/utils.py")
 
@@ -15,16 +16,27 @@ REL = Path("app/backend/open_webui/retrieval/utils.py")
 class PassageQualityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if not SOURCE.is_file():
-            raise AssertionError("Pinned source required")
         with tempfile.TemporaryDirectory() as td:
             target = Path(td) / REL
             target.parent.mkdir(parents=True)
-            target.write_bytes(SOURCE.read_bytes())
+            patched = SOURCE.read_bytes()
+            if hashlib.sha256(patched).hexdigest() != "13def3f76610d4e641f22866ef986b3842192f52ec3c241c02be8e51b3e0d932":
+                raise AssertionError("Patched module mismatch")
+            if hashlib.sha256(PATCH.read_bytes()).hexdigest() != "1e5eff168d385c34cc6e3938b6ad7b698b5b82436225f7e129adef92a265dc9c":
+                raise AssertionError("Patch checksum mismatch")
+            target.write_bytes(patched)
+            subprocess.run(
+                ["git", "apply", "--reverse", str(PATCH)],
+                cwd=td, check=True, capture_output=True
+            )
+            if hashlib.sha256(target.read_bytes()).hexdigest() != "a7ee18365d094a348839d85a77af259530693ba10dc4264f40c757e3755cadfa":
+                raise AssertionError("Upstream checksum mismatch")
             subprocess.run(
                 ["git", "apply", str(PATCH)],
                 cwd=td, check=True, capture_output=True
             )
+            if target.read_bytes() != patched:
+                raise AssertionError("Reapplied patch mismatch")
             code = target.read_text()
         tree = ast.parse(code)
         nodes = [

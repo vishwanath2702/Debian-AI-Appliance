@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from PyQt6.QtCore import QProcess
+from PyQt6.QtCore import QProcess, Qt
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 
@@ -66,6 +66,58 @@ class ModelExportTabTests(unittest.TestCase):
         self.finish_inventory(b"", exit_code=1)
         self.assertIn("Unable", self.tab.status.text())
         self.assertFalse(self.tab.export_button.isEnabled())
+
+
+class ModelManagerVisibleTabsTests(unittest.TestCase):
+    def test_deferred_exporter_is_not_exposed(self):
+        window = manager.ModelManager()
+        self.addCleanup(window.close)
+        tabs = window.centralWidget()
+
+        self.assertEqual(
+            [tabs.tabText(i) for i in range(tabs.count())],
+            ["Installed", "Import"],
+        )
+
+    def test_declared_model_name_takes_precedence(self):
+        self.assertEqual(
+            manager.suggested_import_name(
+                "fallback.gguf", "Original-Model"
+            ),
+            "Original-Model",
+        )
+
+    def test_spaces_in_declared_name_are_normalized(self):
+        self.assertEqual(
+            manager.suggested_import_name(
+                "fallback.gguf", "Tiny Llama"
+            ),
+            "Tiny-Llama",
+        )
+
+    def test_missing_metadata_uses_filename(self):
+        self.assertEqual(
+            manager.suggested_import_name(
+                "Qwen2.5-0.5B-Q4_K_M.gguf"
+            ),
+            "Qwen2.5-0.5B-Q4_K_M",
+        )
+
+    def test_unsafe_metadata_uses_filename(self):
+        self.assertEqual(
+            manager.suggested_import_name(
+                "safe-model.gguf", "../unsafe"
+            ),
+            "safe-model",
+        )
+
+    def test_invalid_name_requires_user_input(self):
+        self.assertEqual(
+            manager.suggested_import_name(
+                ".gguf", None
+            ),
+            "",
+        )
 
 
 class ModelManagerGuiTests(unittest.TestCase):
@@ -173,6 +225,86 @@ class ModelManagerGuiTests(unittest.TestCase):
         self.tab.failed_import_name = name
         self.tab.recovery_button.show()
         self.tab.recovery_button.setEnabled(True)
+
+    def test_discovered_name_is_populated_without_typing(self):
+        self.tab.models.clear()
+
+        with patch.object(
+            self.tab.model_process,
+            "readAllStandardOutput",
+            return_value=(
+                b'[{"filename":"fallback.gguf",'
+                b'"name":"Original-Model"}]'
+            ),
+        ), patch.object(
+            self.tab.model_process,
+            "readAllStandardError",
+            return_value=b"",
+        ):
+            self.tab._models_finished(
+                0, QProcess.ExitStatus.NormalExit
+            )
+
+        self.tab.models.setCurrentRow(0)
+
+        self.assertEqual(
+            self.tab.model_name.text(), "Original-Model"
+        )
+        self.assertTrue(self.tab.import_button.isEnabled())
+
+        with patch.object(
+            QMessageBox, "question",
+            return_value=QMessageBox.StandardButton.No,
+        ), patch.object(
+            self.tab, "start_import"
+        ) as start:
+            self.tab.review_import()
+            start.assert_not_called()
+
+        self.tab.model_name.setText("Optional-Rename")
+        self.assertTrue(self.tab.import_button.isEnabled())
+
+        with patch.object(
+            QMessageBox, "question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ), patch.object(
+            self.tab, "start_import"
+        ) as start:
+            self.tab.review_import()
+            start.assert_called_once_with(
+                "/dev/sdb1",
+                "fallback.gguf",
+                "Optional-Rename",
+            )
+
+    def test_model_selection_updates_detected_name(self):
+        self.tab.models.addItem("another-model.gguf")
+        self.tab.models.setCurrentRow(1)
+
+        self.assertEqual(
+            self.tab.model_name.text(), "another-model"
+        )
+
+    def test_duplicate_discovery_entries_are_rejected(self):
+        with patch.object(
+            self.tab.model_process,
+            "readAllStandardOutput",
+            return_value=(
+                b'[{"filename":"same.gguf","name":null},'
+                b'{"filename":"same.gguf","name":null}]'
+            ),
+        ), patch.object(
+            self.tab.model_process,
+            "readAllStandardError",
+            return_value=b"",
+        ):
+            self.tab._models_finished(
+                0, QProcess.ExitStatus.NormalExit
+            )
+
+        self.assertEqual(self.tab.models.count(), 0)
+        self.assertFalse(self.tab.import_button.isEnabled())
+        self.assertIn("Invalid", self.tab.status.text())
 
     def test_fragmented_progress_and_completion(self):
         self.tab.start_import("/dev/sdb1", "source.gguf", "original-model")

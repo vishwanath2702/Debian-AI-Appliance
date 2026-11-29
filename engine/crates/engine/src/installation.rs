@@ -808,7 +808,7 @@ mod runtime_destination_ancestor_tests {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn copy_runtime_regular_file_at(
     source_fd: std::os::fd::OwnedFd,
     destination_directory: &std::os::fd::OwnedFd,

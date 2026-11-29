@@ -11,7 +11,7 @@
   bash builder.sh prepare laptop
   ```
 
-- The **pinned Debian 13.7.0 (Trixie) amd64 netinst ISO** and its signed release evidence. The November 18 development-desktop checkpoint verified the locally available source ISO's checksum and Debian signature provenance; do not substitute an arbitrary matching filename.
+- The **pinned Debian 13.8.0 (Trixie) amd64 netinst ISO** and its signed release evidence. The November 18 development-desktop checkpoint verified the previous Debian 13.7.0 source ISO. The November 28 Step 1565 checkpoint verified the current Debian 13.8.0 source ISO's checksum and Debian signature provenance; do not substitute an arbitrary matching filename.
 - Separately available offline payload artifacts, including the required Ollama archive, Open WebUI, PostgreSQL/pgvector and Apache Tika images, and WhichLLM components. A Git clone alone does **not** supply all large artifacts.
 
 **Safety:** Use a dedicated test disk or VM. The installer can erase selected storage. Back up important data and confirm the target disk before any destructive step. Never test installation on your only copy of important data.
@@ -22,7 +22,7 @@
 2. Record the exact commit: `git rev-parse HEAD`.
 3. Run `bash builder.sh prepare laptop` to inspect required tools, source ISO, offline payload assets, and relevant verification results **without building an ISO**.
 4. Supply missing host tools or offline artifacts through trusted, independently verified sources. Review the preparation report before deciding whether to acquire anything.
-5. The laptop build entry point uses a pinned Debian 13.7.0 source. If that ISO is absent, the implemented Debian acquisition gate requires signed release evidence and **explicit consent for that invocation**. Do not assume the command may download other missing artifacts: their automatic acquisition is not yet implemented.
+5. The laptop build entry point uses a pinned Debian 13.8.0 source. If that ISO is absent, the implemented Debian acquisition gate requires signed release evidence and **explicit consent for that invocation**. Do not assume the command may download other missing artifacts: their automatic acquisition is not yet implemented.
 6. Preserve verified downloads and evidence for reuse. Keep disposable build workspaces separate, and review available disk space before any build.
 
 The November 18, 2026 preparation checkpoint **passed on the development desktop**: host prerequisites, pinned Debian source verification, offline Rust resolution, and required local payload asset checks. This is not a fresh-clone or laptop-hardware certification, and it does not establish a fully offline build guarantee.
@@ -95,3 +95,137 @@ web-search access does not bypass the intended trust boundary.
 
 Repository tests and local offline-archive presence are not
 substitutes for installed-laptop verification.
+
+## Consolidated isolated regression commands
+
+The November 2026 consolidated regression commands supersede
+earlier ad hoc commands for equivalent test coverage.
+
+Run from the repository root as an ordinary development user.
+
+### Rust regression
+
+    python3 -B -u engine/test-isolated.py
+
+The default mode exercises the engine library, namespace
+ownership tests, trusted IPC, selected integration targets,
+worker peer authentication and restricted model importer.
+
+Step 1572A recorded 901 unique Rust test passes, zero failures
+and one explicitly deferred test.
+
+### Python regression
+
+    python3 -B -u engine/test-isolated.py --python-only
+
+Python mode uses the existing Bubblewrap sandbox, a private
+writable fixture copy, the offline Rust toolchain and the
+actual artifact planner for staging verification.
+
+The November 2026 source inventory consists of:
+
+- 193 runtime Python test modules.
+- 190 ordinary runtime modules.
+- Three primary namespace-root runtime modules.
+- Four supplemental namespace-root runtime modules.
+- 40 build Python test modules.
+- 39 ordinary build regression modules.
+- One privileged cleanup module with five deferred tests.
+
+Primary namespace-root execution is required by:
+
+- test_openwebui_trusted_imports.py
+- test_searxng_config_trusted.py
+- test_tika_trusted_imports.py
+
+These tests exercise trusted root-owned paths. Their validators
+must not be relaxed to allow ordinary user-owned fixtures.
+
+Supplemental namespace-root execution is required by:
+
+- test_openwebui_rag_provision.py
+- test_pgvector_archive.py
+- test_pgvector_registration.py
+- test_pgvector_shutdown.py
+
+Primary namespace-root results contribute to the primary
+runtime total. Supplemental execution overlaps ordinary
+execution and must be reported separately.
+
+Class-level unittest skip events are not executed individual
+tests. Report these separately from successful test counts.
+
+The runner requires Bubblewrap, system Python, PyQt6,
+the existing offline Rust toolchain and dependency cache,
+and adequate private SSD scratch storage.
+
+Do not automatically install missing dependencies or weaken
+the isolation boundary to achieve a passing result.
+
+### Administrative verification boundary
+
+The isolated runner must not invoke host sudo, install host
+packages, start host services, access production Docker state,
+mount host filesystems or build an appliance ISO.
+
+The five privileged build-cleanup tests require separate
+approval and disposable development fixtures.
+
+Two cross-UID Python ownership tests require a suitable
+isolated identity mapping and remain deferred.
+
+The restricted readonly Ollama Modelfile Rust test remains
+explicitly deferred.
+
+Deferred tests must not be counted as passed.
+
+### Pragna laptop acceptance checklist
+
+After explicit ISO build approval and installation on the
+designated Pragna test laptop, verify:
+
+- UEFI and Legacy BIOS boot where applicable.
+- Live USB operation.
+- Install DAIA welcome-screen progression.
+- Complete graphical installation and reboot.
+- Intel Wi-Fi firmware and KDE network management.
+- Bluetooth and supported USB network adapters.
+- Open WebUI and local Ollama.
+- PostgreSQL 17 and pgvector integration.
+- Apache Tika document extraction.
+- SearXNG web search.
+- RAG retrieval and internal data isolation.
+- Manual model and RAG selection.
+- Automatic GGUF model-name suggestion.
+- Existing Ollama model-name collision rejection.
+- Interrupted model import and recovery.
+- User-visible collision and recovery messages.
+- Model Exporter disabled in the appliance profile.
+
+Use disposable test models for collision and recovery checks.
+Never overwrite an existing user model.
+
+DAIA importer locking does not serialize independent
+Ollama clients.
+
+Source regression success does not establish successful
+physical installation or live service integration.
+
+### Guarded publication workflow
+
+1. Verify the branch and local Git HEAD.
+2. Verify the remote GitHub HEAD.
+3. Confirm an empty staging area.
+4. Preserve unrelated working-tree changes.
+5. Test proposed edits inside a private isolated environment.
+6. Publish only successfully verified candidate edits.
+7. Verify unrelated source and production payload integrity.
+8. Document failures and explicitly deferred verification.
+9. Retain reports under /tmp and important checkpoint evidence
+   in the private ~/.loom-checkpoints directory.
+10. Obtain separate approval before Git commit and push.
+11. Obtain separate approval before appliance ISO creation.
+
+Checkpoint recovery must verify recorded source hashes and
+Git inventory. Missing temporary reports alone must not
+cause previously completed tests to be repeated.

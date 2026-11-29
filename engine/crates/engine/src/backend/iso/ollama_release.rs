@@ -3,7 +3,7 @@
 use rustix::fs::{FileType, Mode, OFlags, RawDir, ResolveFlags};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Read};
 use std::mem::MaybeUninit;
 use std::os::fd::OwnedFd;
@@ -358,13 +358,6 @@ fn fetch_official_release_response() -> io::Result<Vec<u8>> {
     }
 
     Ok(bytes)
-}
-
-/// Compares the staged Ollama manifest with the official latest stable release.
-///
-/// Network failure, malformed metadata, or a stale pin rejects the build.
-fn verify_official_latest_release(directory: &Path) -> io::Result<()> {
-    verify_official_latest_release_with(directory, fetch_official_release_response)
 }
 
 fn verify_official_latest_release_with<F>(directory: &Path, fetch: F) -> io::Result<()>
