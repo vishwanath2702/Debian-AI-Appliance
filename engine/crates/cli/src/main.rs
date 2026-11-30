@@ -972,6 +972,136 @@ fn run_iso_build(capability_name: &str, options: &BuildOptions) -> ExitCode {
         }
     }
 }
+
+// Model Exporter remains an explicitly selected build capability.
+// Stale release binaries must never silently enable it.
+fn model_exporter_release_binaries(
+    release_directory: &Path,
+    mode: &str,
+) -> Result<Option<(PathBuf, PathBuf)>, Box<dyn std::error::Error>> {
+    match mode {
+        "disabled" => Ok(None),
+        "enabled" => {
+            let broker = release_directory.join("daia-model-export-broker");
+            let worker = release_directory.join("daia-model-export-worker");
+
+            for binary in [&broker, &worker] {
+                let metadata = std::fs::symlink_metadata(binary)
+                    .map_err(|error| format!(
+                        "Model Exporter binary unavailable at {}: {error}",
+                        binary.display()
+                    ))?;
+
+                if !metadata.is_file() || metadata.file_type().is_symlink() {
+                    return Err(format!(
+                        "Unsafe Model Exporter release binary: {}",
+                        binary.display()
+                    ).into());
+                }
+            }
+
+            Ok(Some((broker, worker)))
+        }
+        _ => Err(
+            "DAIA_BUILD_MODEL_EXPORTER must be enabled or disabled".into()
+        ),
+    }
+}
+
+#[cfg(test)]
+mod model_exporter_build_selection_tests {
+    use super::*;
+
+    #[test]
+    fn disabled_ignores_existing_exporter_binaries() {
+        let directory = tempfile::tempdir().unwrap();
+
+        for name in [
+            "daia-model-export-broker",
+            "daia-model-export-worker",
+        ] {
+            std::fs::write(directory.path().join(name), b"fixture").unwrap();
+        }
+
+        assert!(
+            model_exporter_release_binaries(directory.path(), "disabled")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn disabled_does_not_require_exporter_binaries() {
+        let directory = tempfile::tempdir().unwrap();
+
+        assert!(
+            model_exporter_release_binaries(directory.path(), "disabled")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn enabled_requires_complete_binary_pair() {
+        let directory = tempfile::tempdir().unwrap();
+
+        std::fs::write(
+            directory.path().join("daia-model-export-broker"),
+            b"fixture",
+        ).unwrap();
+
+        assert!(
+            model_exporter_release_binaries(directory.path(), "enabled")
+                .is_err()
+        );
+
+        std::fs::write(
+            directory.path().join("daia-model-export-worker"),
+            b"fixture",
+        ).unwrap();
+
+        assert!(
+            model_exporter_release_binaries(directory.path(), "enabled")
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn invalid_mode_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+
+        assert!(
+            model_exporter_release_binaries(directory.path(), "automatic")
+                .is_err()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn enabled_rejects_symlinked_binary() {
+        let directory = tempfile::tempdir().unwrap();
+
+        let outside = directory.path().join("outside");
+        std::fs::write(&outside, b"fixture").unwrap();
+
+        std::os::unix::fs::symlink(
+            &outside,
+            directory.path().join("daia-model-export-broker"),
+        ).unwrap();
+
+        std::fs::write(
+            directory.path().join("daia-model-export-worker"),
+            b"fixture",
+        ).unwrap();
+
+        assert!(
+            model_exporter_release_binaries(directory.path(), "enabled")
+                .is_err()
+        );
+    }
+}
+
 fn create_build_context(
     options: &BuildOptions,
 ) -> Result<BuildContext, Box<dyn std::error::Error>> {
@@ -1020,20 +1150,16 @@ fn create_build_context(
 
     let release_directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/release");
 
-    let model_export_broker_binary = release_directory.join("daia-model-export-broker");
-    let model_export_worker_binary = release_directory.join("daia-model-export-worker");
+    let exporter_mode = match std::env::var("DAIA_BUILD_MODEL_EXPORTER") {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => "disabled".to_owned(),
+        Err(error) => return Err(error.into()),
+    };
 
-    for binary in [&model_export_broker_binary, &model_export_worker_binary] {
-        if !binary.is_file() {
-            return Err(format!(
-                "DAIA Model Export release binary missing: {}",
-                binary.display()
-            )
-            .into());
-        }
-    }
+    let exporter_binaries =
+        model_exporter_release_binaries(&release_directory, &exporter_mode)?;
 
-    Ok(BuildContext::new(
+    let context = BuildContext::new(
         options.rootfs.clone(),
         options.source_iso.clone(),
         options.work_directory.clone(),
@@ -1044,10 +1170,17 @@ fn create_build_context(
     .with_daia_binary(daia_binary)
     .with_daia_tui_binary(daia_tui_binary)
     .with_daia_model_import_binary(model_import_binary)
-    .with_daia_model_export_broker_binary(model_export_broker_binary)
-    .with_daia_model_export_worker_binary(model_export_worker_binary)
     .with_daia_payload_directory(options.daia_payload_directory.clone())
-    .with_ollama_offline_approval(options.ollama_offline_approved))
+    .with_ollama_offline_approval(options.ollama_offline_approved);
+
+    match exporter_binaries {
+        None => Ok(context),
+        Some((broker, worker)) => Ok(
+            context
+                .with_daia_model_export_broker_binary(broker)
+                .with_daia_model_export_worker_binary(worker)
+        ),
+    }
 }
 
 fn print_plan(plan: &Plan) {

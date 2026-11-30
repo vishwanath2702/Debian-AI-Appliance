@@ -1,0 +1,13 @@
+{
+  "component": "open-webui-rag-retrieval",
+  "container_destination": "/app/backend/open_webui/retrieval/utils.py",
+  "installation_policy": "verified-readonly-bind-mount",
+  "patch_path": "payload/patches/open-webui/v0.13.5/retrieval-utils.patch",
+  "patch_sha256": "c68079b473a4dc58dd1f8d267a52bcc1eed49712b01784df01355b06280cc76d",
+  "patched_module_path": "payload/patches/open-webui/v0.13.5/patched-utils.py",
+  "patched_module_sha256": "71db8bf9aea2c6b96e0370eefb22808c5d61b480f067735cb2c53bc8b9ebaa0d",
+  "schema_version": 1,
+  "upstream_source_path": "app/backend/open_webui/retrieval/utils.py",
+  "upstream_source_sha256": "8de1b09f5dd92580434d99f8b6e78357b399163beb14f276c088b4b3d7e81568",
+  "upstream_version": "v0.13.5-slim"
+}

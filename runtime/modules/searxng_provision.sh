@@ -91,8 +91,8 @@ searxng_provision_container() {
     [[ -x /usr/libexec/daia-searxng-verify-container ]] || return 1
     [[ -x /usr/libexec/daia-searxng-publish-registration ]] || return 1
 
-    # Create only. No published ports, mounts, privileges,
-    # automatic restart, or startup.
+    # Create only. One fixed read-only settings bind.
+    # No published ports, other mounts, privileges, or startup.
     container_id="$(docker container create \
         --name "$container_name" \
         --label org.daia.component=searxng \
@@ -100,6 +100,8 @@ searxng_provision_container() {
         --restart no \
         --security-opt no-new-privileges:true \
         --network daia-rag-internal \
+        --env "SEARXNG_SETTINGS_PATH=/run/daia-searxng-settings.yml" \
+        --mount "type=bind,src=/var/lib/daia/searxng-settings/settings.yml,dst=/run/daia-searxng-settings.yml,readonly" \
         "$expected_image")" || return 1
 
     if [[ ! "$container_id" =~ ^[0-9a-f]{64}$ ]]; then

@@ -118,3 +118,5 @@ __pycache__/
 !build/tests/test_pgvector_full_staging.py
 !build/tests/test_pgvector_offline_packaging_integration.py
 !build/tests/test_pgvector_shell_staging.py
+
+!/build/verify-whichllm-runtime.py

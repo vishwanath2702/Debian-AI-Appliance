@@ -8,9 +8,9 @@ import stat
 import sys
 from pathlib import Path
 
-EXPECTED_MODULE_SHA256 = "13def3f76610d4e641f22866ef986b3842192f52ec3c241c02be8e51b3e0d932"
-EXPECTED_PATCH_SHA256 = "1e5eff168d385c34cc6e3938b6ad7b698b5b82436225f7e129adef92a265dc9c"
-EXPECTED_SOURCE_SHA256 = "a7ee18365d094a348839d85a77af259530693ba10dc4264f40c757e3755cadfa"
+EXPECTED_MODULE_SHA256 = "71db8bf9aea2c6b96e0370eefb22808c5d61b480f067735cb2c53bc8b9ebaa0d"
+EXPECTED_PATCH_SHA256 = "c68079b473a4dc58dd1f8d267a52bcc1eed49712b01784df01355b06280cc76d"
+EXPECTED_SOURCE_SHA256 = "8de1b09f5dd92580434d99f8b6e78357b399163beb14f276c088b4b3d7e81568"
 EXPECTED_DESTINATION = "/app/backend/open_webui/retrieval/utils.py"
 
 
@@ -48,7 +48,7 @@ def verify(module_path, manifest_path):
     expected_fields = {
         "schema_version": 1,
         "component": "open-webui-rag-retrieval",
-        "upstream_version": "v0.13.0-slim",
+        "upstream_version": "v0.13.5-slim",
         "upstream_source_sha256": EXPECTED_SOURCE_SHA256,
         "patch_sha256": EXPECTED_PATCH_SHA256,
         "patched_module_sha256": EXPECTED_MODULE_SHA256,

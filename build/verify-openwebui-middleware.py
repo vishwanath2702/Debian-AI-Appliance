@@ -7,15 +7,15 @@ import stat
 import sys
 from pathlib import Path
 
-EXPECTED_SOURCE = "4690426bc77f0626cfe5781f333a7fa05725d6d21b7f4cbbe6c192124854b602"
-EXPECTED_MODULE = "a8b1bb595fdbb0bc3cfeb8600e16b59c694f88b2163244fed0342cee46ad93b8"
-EXPECTED_PATCH = "a0722a91b10086bea53a86b4ca37dca68c7be699de9c2be134e55b661f1e0aa4"
+EXPECTED_SOURCE = "919b4dc69c6356d65ed1198467710f00933de3b08825f5c5b96a5f3d5f066f7d"
+EXPECTED_MODULE = "a1c050babc33be31cc1bbecad1d8f488cb0924241afea2d2f8a06abdf3e2aa3d"
+EXPECTED_PATCH = "dcd5f02481ee5c73d858cd8d261b6d0debf248450e6650a90d2bbdf3242ce085"
 DESTINATION = "/app/backend/open_webui/utils/middleware.py"
 
 EXPECTED_FIELDS = {
     "schema_version": 1,
     "component": "open-webui-builtin-tools-opt-in",
-    "upstream_version": "v0.13.0-slim",
+    "upstream_version": "v0.13.5-slim",
     "upstream_source_path": "app/backend/open_webui/utils/middleware.py",
     "upstream_source_sha256": EXPECTED_SOURCE,
     "patched_module_sha256": EXPECTED_MODULE,
@@ -25,7 +25,7 @@ EXPECTED_FIELDS = {
     "explicit_model_capability_preserved": True,
     "internal_note_exception_preserved": True,
     "patch_path": (
-        "payload/patches/open-webui/v0.13.0/"
+        "payload/patches/open-webui/v0.13.5/"
         "builtin-tools-opt-in.patch"
     ),
 }

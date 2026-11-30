@@ -11,7 +11,7 @@ WEBUI = "a" * 64
 TIKA = "b" * 64
 OTHER = "c" * 64
 IMAGE = (
-    "sha256:e29d4d2457b54bb14434bee2666420e822cb0e9389466f02405d69fa7fd8d06c"
+    "sha256:ac84352b677ab62ebcd82b0c514eb285020c68389b1cd81f9672de10dd87cec6"
 )
 
 
@@ -234,6 +234,54 @@ docker() {
         self.assertFalse(
             any(x.startswith("register --verify-running") for x in calls)
         )
+
+
+    def test_searxng_feature_defaults(self):
+        result, calls = self.execute(
+            "openwebui_install",
+            DAIA_ENABLE_SEARXNG="true",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        create = next(
+            line for line in calls
+            if line.startswith("docker container create ")
+        )
+
+        for expected in (
+            "ENABLE_WEB_SEARCH=true",
+            "WEB_SEARCH_ENGINE=searxng",
+            "SEARXNG_QUERY_URL=http://daia-searxng:8080/search?q=<query>&format=json",
+            "BYPASS_WEB_SEARCH_WEB_LOADER=true",
+            "BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL=false",
+            "CONTENT_EXTRACTION_ENGINE=tika",
+            "TIKA_SERVER_URL=http://daia-tika:9998",
+        ):
+            self.assertIn(expected, create)
+
+        self.assertNotIn("ENABLE_PERSISTENT_CONFIG=false", create)
+        self.assertNotIn("DEFAULT_MODELS=", create)
+        self.assertNotIn("RAG_EMBEDDING_MODEL=", create)
+        self.assertNotIn("BYPASS_WEB_SEARCH_WEB_SECURITY=true", create)
+
+    def test_disabled_searxng_does_not_inject_defaults(self):
+        result, calls = self.execute(
+            "openwebui_install",
+            enabled=False,
+            DAIA_ENABLE_SEARXNG="false",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        create = next(
+            line for line in calls
+            if line.startswith("docker container create ")
+        )
+
+        self.assertNotIn("SEARXNG_QUERY_URL=", create)
+        self.assertNotIn("ENABLE_WEB_SEARCH=", create)
+        self.assertNotIn("CONTENT_EXTRACTION_ENGINE=", create)
 
 
 if __name__ == "__main__":

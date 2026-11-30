@@ -6,12 +6,12 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / (
-    "payload/patches/open-webui/v0.13.0/"
+    "payload/patches/open-webui/v0.13.5/"
     "patched-middleware.py"
 )
 EXPECTED_SHA = (
-    "a8b1bb595fdbb0bc3cfeb8600e16b59"
-    "c694f88b2163244fed0342cee46ad93b8"
+    "a1c050babc33be31cc1bbecad1d8f48"
+    "8cb0924241afea2d2f8a06abdf3e2aa3d"
 )
 
 class BuiltinToolsPolicyTests(unittest.TestCase):

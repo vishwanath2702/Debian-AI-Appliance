@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-PATCH = REPO / "payload/patches/open-webui/v0.13.0/retrieval-utils.patch"
-SOURCE = REPO / "payload/patches/open-webui/v0.13.0/patched-utils.py"
+PATCH = REPO / "payload/patches/open-webui/v0.13.5/retrieval-utils.patch"
+SOURCE = REPO / "payload/patches/open-webui/v0.13.5/patched-utils.py"
 
 class BM25PatchTests(unittest.TestCase):
     def test_patch_structure(self):
@@ -29,11 +29,11 @@ class BM25PatchTests(unittest.TestCase):
             patched = SOURCE.read_bytes()
             self.assertEqual(
                 hashlib.sha256(patched).hexdigest(),
-                "13def3f76610d4e641f22866ef986b3842192f52ec3c241c02be8e51b3e0d932",
+                "71db8bf9aea2c6b96e0370eefb22808c5d61b480f067735cb2c53bc8b9ebaa0d",
             )
             self.assertEqual(
                 hashlib.sha256(PATCH.read_bytes()).hexdigest(),
-                "1e5eff168d385c34cc6e3938b6ad7b698b5b82436225f7e129adef92a265dc9c",
+                "c68079b473a4dc58dd1f8d267a52bcc1eed49712b01784df01355b06280cc76d",
             )
             target.write_bytes(patched)
             subprocess.run(
@@ -42,7 +42,7 @@ class BM25PatchTests(unittest.TestCase):
             )
             self.assertEqual(
                 hashlib.sha256(target.read_bytes()).hexdigest(),
-                "a7ee18365d094a348839d85a77af259530693ba10dc4264f40c757e3755cadfa",
+                "8de1b09f5dd92580434d99f8b6e78357b399163beb14f276c088b4b3d7e81568",
             )
             subprocess.run(
                 ["git", "apply", str(PATCH)],

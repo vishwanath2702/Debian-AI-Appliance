@@ -145,3 +145,233 @@ def enabled():
         raise ConfigError("Root required")
 
     return _parse(_read_config(CONFIG_PATH))
+
+
+# Persistent appliance-local SearXNG settings.
+# Separate from the registration directory: the latter has
+# its own strict create-only identity contract.
+
+SETTINGS_DIRECTORY = "/var/lib/daia/searxng-settings"
+SETTINGS_NAME = "settings.yml"
+SETTINGS_LIMIT = 65536
+
+
+def default_settings(secret=None):
+    """JSON is valid YAML and avoids unsafe YAML interpolation."""
+    import json
+    import secrets
+
+    if secret is None:
+        secret = secrets.token_urlsafe(48)
+
+    if not isinstance(secret, str) or len(secret) < 32:
+        raise ConfigError("Invalid settings secret")
+
+    return (
+        json.dumps(
+            {
+                "use_default_settings": True,
+                "server": {
+                    "secret_key": secret,
+                    "bind_address": "0.0.0.0",
+                    "port": 8080,
+                },
+                "search": {
+                    "formats": ["html", "json"],
+                },
+            },
+            indent=2,
+        ) + "\n"
+    ).encode("utf-8")
+
+
+def _read_settings_at(fd, owner=(0, 0)):
+    flags = (
+        os.O_RDONLY
+        | os.O_NOFOLLOW
+        | os.O_NONBLOCK
+        | os.O_CLOEXEC
+    )
+
+    child = os.open(
+        SETTINGS_NAME, flags, dir_fd=fd
+    )
+
+    try:
+        before = os.fstat(child)
+
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or (before.st_uid, before.st_gid) != owner
+            or stat.S_IMODE(before.st_mode) != 0o644
+            or before.st_nlink != 1
+            or not 0 < before.st_size <= SETTINGS_LIMIT
+        ):
+            raise ConfigError("Untrusted SearXNG settings file")
+
+        with os.fdopen(os.dup(child), "rb") as stream:
+            raw = stream.read(SETTINGS_LIMIT + 1)
+
+        after = os.fstat(child)
+
+        if (
+            len(raw) != before.st_size
+            or (
+                before.st_dev,
+                before.st_ino,
+                before.st_size,
+                before.st_mtime_ns,
+                before.st_ctime_ns,
+            ) != (
+                after.st_dev,
+                after.st_ino,
+                after.st_size,
+                after.st_mtime_ns,
+                after.st_ctime_ns,
+            )
+        ):
+            raise ConfigError("Settings changed during read")
+
+        raw.decode("utf-8")
+
+        return raw
+
+    finally:
+        os.close(child)
+
+
+def _ensure_settings_at(fd, owner=(0, 0)):
+    """Publish complete defaults only when settings are absent."""
+    import secrets
+
+    try:
+        _read_settings_at(fd, owner)
+        return False
+    except FileNotFoundError:
+        pass
+
+    temporary = ".settings-" + secrets.token_hex(16)
+
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | os.O_NOFOLLOW
+        | os.O_CLOEXEC
+    )
+
+    output = os.open(
+        temporary, flags, 0o600, dir_fd=fd
+    )
+
+    try:
+        with os.fdopen(output, "wb") as stream:
+            stream.write(default_settings())
+            stream.flush()
+            os.fchmod(stream.fileno(), 0o644)
+            os.fsync(stream.fileno())
+
+        try:
+            os.link(
+                temporary,
+                SETTINGS_NAME,
+                src_dir_fd=fd,
+                dst_dir_fd=fd,
+                follow_symlinks=False,
+            )
+            created = True
+        except FileExistsError:
+            created = False
+
+    finally:
+        os.unlink(temporary, dir_fd=fd)
+
+    os.fsync(fd)
+    _read_settings_at(fd, owner)
+
+    return created
+
+
+def settings(create=False):
+    """Fixed root-only production path, with trusted ancestors."""
+    if os.geteuid() != 0:
+        raise ConfigError("Root required")
+
+    flags = (
+        os.O_RDONLY
+        | os.O_DIRECTORY
+        | os.O_NOFOLLOW
+        | os.O_CLOEXEC
+    )
+
+    fd = os.open("/", flags)
+
+    try:
+        _check_directory(fd)
+
+        parts = SETTINGS_DIRECTORY.split("/")[1:]
+
+        for component in parts[:-1]:
+            child = os.open(
+                component, flags, dir_fd=fd
+            )
+
+            os.close(fd)
+            fd = child
+            _check_directory(fd)
+
+        if create:
+            try:
+                os.mkdir(
+                    parts[-1], mode=0o700, dir_fd=fd
+                )
+                os.fsync(fd)
+            except FileExistsError:
+                pass
+
+        child = os.open(
+            parts[-1], flags, dir_fd=fd
+        )
+
+        os.close(fd)
+        fd = child
+
+        info = os.fstat(fd)
+
+        if (
+            info.st_uid != 0
+            or info.st_gid != 0
+            or stat.S_IMODE(info.st_mode) != 0o700
+        ):
+            raise ConfigError("Untrusted settings directory")
+
+        if create:
+            _ensure_settings_at(fd)
+
+        _read_settings_at(fd)
+
+        return True
+
+    finally:
+        os.close(fd)
+
+
+if __name__ == "__main__":
+    import sys
+
+    try:
+        if sys.argv[1:] == ["--ensure-settings"]:
+            settings(create=True)
+        elif sys.argv[1:] == ["--verify-settings"]:
+            settings(create=False)
+        else:
+            raise ConfigError("Unexpected settings operation")
+
+        print("SEARXNG_SETTINGS=PASS")
+
+    except (OSError, ValueError, ConfigError) as error:
+        print(
+            "SearXNG settings refused: " + str(error),
+            file=sys.stderr,
+        )
+        raise SystemExit(1)

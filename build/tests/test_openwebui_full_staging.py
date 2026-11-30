@@ -47,7 +47,7 @@ class OpenWebUIFullStagingTests(unittest.TestCase):
             workspace = root / "workspace"
             events = root / "events.log"
 
-            source = project / "payload/images/open-webui-v0.13.0-slim.tar"
+            source = project / "payload/images/open-webui-v0.13.5-slim.tar"
             image_dir = workspace / "opt/daia/payload/images"
             destination = image_dir / "open-webui.tar"
 
@@ -97,7 +97,7 @@ class OpenWebUIFullStagingTests(unittest.TestCase):
                 "schema_version: 1\n"
                 "name: open-webui\n"
                 "artifacts:\n"
-                "  - source: payload/images/open-webui-v0.13.0-slim.tar\n"
+                "  - source: payload/images/open-webui-v0.13.5-slim.tar\n"
                 "    destination: opt/daia/payload/images/open-webui.tar\n"
                 "    sha256: " + digest + "\n"
                 '    mode: "0644"\n'

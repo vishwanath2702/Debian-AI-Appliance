@@ -42,8 +42,9 @@
       "destination_key": "DAIA_OPEN_WEBUI_IMAGE",
       "reference_key": "DAIA_OPEN_WEBUI_IMAGE_REF",
       "archive_hash_key": "DAIA_OPEN_WEBUI_ARCHIVE_SHA256",
-      "method": "none",
-      "status": "blocked_unresolved_provenance"
+      "method": "pinned_oci",
+      "status": "verification_defined",
+      "digest_key": "DAIA_OPEN_WEBUI_IMAGE_DIGEST"
     },
     {
       "id": "pgvector",
@@ -70,10 +71,38 @@
     {
       "id": "whichllm",
       "kind": "prepared_runtime",
-      "policy": "build/prepare-whichllm-runtime.py",
+      "policy": "payload/config/whichllm-runtime-provenance.json",
       "destination": "build/assets/whichllm-runtime",
-      "method": "none",
-      "status": "blocked_unresolved_provenance"
+      "method": "pinned_local_runtime",
+      "status": "verification_defined"
+    },
+    {
+      "id": "searxng",
+      "kind": "oci_archive",
+      "policy": "payload/config/pragna.conf",
+      "destination_key": "DAIA_SEARXNG_IMAGE",
+      "reference_key": "DAIA_SEARXNG_IMAGE_REF",
+      "digest_key": "DAIA_SEARXNG_IMAGE_DIGEST",
+      "archive_hash_key": "DAIA_SEARXNG_ARCHIVE_SHA256",
+      "method": "pinned_oci",
+      "status": "verification_defined"
+    },
+    {
+      "id": "docker",
+      "kind": "package_cache",
+      "policy": "build/docker-target-acquire.py",
+      "destination_key": "DAIA_DOCKER_SOURCE",
+      "method": "target_apt",
+      "status": "verification_defined"
+    },
+    {
+      "id": "embedding-model",
+      "kind": "model_archive",
+      "policy": "payload/config/pragna.conf",
+      "destination_key": "DAIA_EMBEDDING_MODEL_ARCHIVE",
+      "archive_hash_key": "DAIA_EMBEDDING_MODEL_ARCHIVE_SHA256",
+      "method": "pinned_local_archive",
+      "status": "verification_defined"
     }
   ]
 }

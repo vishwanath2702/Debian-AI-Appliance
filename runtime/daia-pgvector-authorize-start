@@ -74,7 +74,7 @@ if ! docker info >/dev/null 2>&1; then
 fi
 
 container_name="daia-pgvector"
-expected_image="sha256:366e1863bdeefd735562caf0ebb4c8b05b4cb37bd8eec60d516c9083209746a2"
+expected_image="sha256:8bce63b3aa8181e9c040468016e7df9c82fb9400c40df9e731752bed2965d8ef"
 
 # One inspection captures the immutable identity and security metadata.
 if ! inspection="$(docker container inspect \

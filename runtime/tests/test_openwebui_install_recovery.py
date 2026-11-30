@@ -11,7 +11,7 @@ MODULE = ROOT / "runtime/modules/openwebui.sh"
 IDENTITY = "a" * 64
 IMAGE = (
     "sha256:"
-    "e29d4d2457b54bb14434bee2666420e822cb0e9389466f02405d69fa7fd8d06c"
+    "ac84352b677ab62ebcd82b0c514eb285020c68389b1cd81f9672de10dd87cec6"
 )
 
 

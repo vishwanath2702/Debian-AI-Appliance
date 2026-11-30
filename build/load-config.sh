@@ -481,17 +481,17 @@ DAIA_DEPENDENCIES_SOURCE_ABS="$(
     make_project_absolute "$DAIA_DEPENDENCIES_SOURCE"
 )"
 
-if [[ "${DAIA_PGVECTOR_DOCKER_IMAGE_ID:-}" != "sha256:366e1863bdeefd735562caf0ebb4c8b05b4cb37bd8eec60d516c9083209746a2" ]]; then
+if [[ "${DAIA_PGVECTOR_DOCKER_IMAGE_ID:-}" != "sha256:8bce63b3aa8181e9c040468016e7df9c82fb9400c40df9e731752bed2965d8ef" ]]; then
     config_log_error "Unexpected pgvector Docker image ID"
     return 1 2>/dev/null || exit 1
 fi
 
-if [[ "${DAIA_OPEN_WEBUI_DOCKER_IMAGE_ID:-}" != "sha256:e29d4d2457b54bb14434bee2666420e822cb0e9389466f02405d69fa7fd8d06c" ]]; then
+if [[ "${DAIA_OPEN_WEBUI_DOCKER_IMAGE_ID:-}" != "sha256:ac84352b677ab62ebcd82b0c514eb285020c68389b1cd81f9672de10dd87cec6" ]]; then
     config_log_error "Unexpected Open WebUI Docker image ID"
     return 1 2>/dev/null || exit 1
 fi
 
-if [[ "${DAIA_OPEN_WEBUI_ARCHIVE_SHA256:-}" != "7f4607ad90e394222e9199f86b34a9c99261de50880c3661c1c9224d9ef17e54" ]]; then
+if [[ "${DAIA_OPEN_WEBUI_ARCHIVE_SHA256:-}" != "166668d048e6e0f1d1a275e3c78bcf39bd6e61339713093eb7ade25f8a5bc286" ]]; then
     config_log_error "Unexpected Open WebUI archive SHA-256"
     return 1 2>/dev/null || exit 1
 fi

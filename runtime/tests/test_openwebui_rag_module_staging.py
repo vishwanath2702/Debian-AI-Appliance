@@ -8,8 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "build/verify-openwebui-rag-module.py"
-MODULE = ROOT / "payload/patches/open-webui/v0.13.0/patched-utils.py"
-MANIFEST = ROOT / "payload/patches/open-webui/v0.13.0/patched-utils.json"
+MODULE = ROOT / "payload/patches/open-webui/v0.13.5/patched-utils.py"
+MANIFEST = ROOT / "payload/patches/open-webui/v0.13.5/patched-utils.json"
 BUILD = ROOT / "build/build-payload.sh"
 
 

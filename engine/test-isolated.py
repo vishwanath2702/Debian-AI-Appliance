@@ -694,7 +694,99 @@ def python_regression(source, sandbox, marker, cargo):
     log("PYTHON_REGRESSION=PASS")
 
 
-def main(python_only=False):
+
+def cli_regression(sandbox, marker, cargo):
+    """Discover and execute the complete main CLI unit-test suite."""
+    base = [
+        cargo, "test",
+        "--locked", "--offline",
+        "--jobs", "4",
+        "-p", "cli", "--bin", "daia",
+    ]
+
+    discovery = run(
+        sandbox() + base + ["--", "--list"],
+        "COMPILE AND DISCOVER MAIN CLI TESTS",
+    )
+
+    listed = re.findall(
+        r"(?m)^(.+): test$",
+        discovery,
+    )
+
+    discovered = set(listed)
+
+    require(
+        discovered and len(discovered) == len(listed),
+        "Missing or duplicate main CLI test names",
+    )
+
+    required = {
+        "model_exporter_build_selection_tests::"
+        "disabled_ignores_existing_exporter_binaries",
+
+        "model_exporter_build_selection_tests::"
+        "disabled_does_not_require_exporter_binaries",
+
+        "model_exporter_build_selection_tests::"
+        "enabled_requires_complete_binary_pair",
+
+        "model_exporter_build_selection_tests::"
+        "invalid_mode_is_rejected",
+
+        "model_exporter_build_selection_tests::"
+        "enabled_rejects_symlinked_binary",
+    }
+
+    require(
+        required <= discovered,
+        "Required exporter build-selection tests missing",
+    )
+
+    log(f"MAIN_CLI_TESTS_DISCOVERED={len(discovered)}")
+
+    output = run(
+        sandbox() + base + [
+            "--", "--test-threads=1"
+        ],
+        "COMPLETE MAIN CLI REGRESSION",
+    )
+
+    require(
+        summary(output) ==
+        ("ok", len(discovered), 0, 0, 0, 0),
+        "Incomplete main CLI test accounting",
+    )
+
+    passed = re.findall(
+        r"(?m)^test (.+?) \.\.\. ok$",
+        output,
+    )
+
+    require(
+        len(passed) == len(discovered)
+        and set(passed) == discovered,
+        "CLI discovery and execution inventories differ",
+    )
+
+    require(
+        not marker.exists(),
+        "Unexpected privileged command attempt",
+    )
+
+    for name in sorted(required):
+        log("EXPORTER_SELECTION_TEST=PASS:" + name)
+
+    log("EXPORTER_SELECTION_TESTS_PASSED=5")
+    log(f"MAIN_CLI_TESTS_PASSED={len(passed)}")
+    log("MAIN_CLI_TESTS_FAILED=0")
+    log("MAIN_CLI_TESTS_IGNORED=0")
+    log("MAIN_CLI_REGRESSION=PASS")
+
+    return len(passed)
+
+
+def main(python_only=False, cli_only=False):
     require(
         os.getuid() == os.geteuid() != 0,
         "Run as ordinary development user"
@@ -1097,7 +1189,10 @@ print("SANDBOX_PREFLIGHT=PASS")
 
         cargo = "/toolchain/bin/cargo"
 
-        if python_only:
+        if cli_only:
+            cli_regression(sandbox, marker, cargo)
+            log("RECORDED_PRIVILEGE_ATTEMPTS=0")
+        elif python_only:
             python_regression(source, sandbox, marker, cargo)
         else:
 
@@ -1344,7 +1439,9 @@ print("SANDBOX_PREFLIGHT=PASS")
 
             log("RESTRICTED_IMPORTER_TESTS_PASSED=17")
             log("EXCLUSIVE_IMPORT_LOCK_REGRESSION=PASS")
-            log("COMBINED_UNIQUE_RUST_TESTS_PASSED=901")
+            cli_passed = cli_regression(sandbox, marker, cargo)
+
+            log(f"COMBINED_UNIQUE_RUST_TESTS_PASSED={901 + cli_passed}")
 
             log("TOTAL_TESTS_FAILED=0")
             log("TOTAL_TESTS_DEFERRED=1")
@@ -1357,7 +1454,9 @@ print("SANDBOX_PREFLIGHT=PASS")
     )
 
     log("PRIVATE_SCRATCH_CLEANUP=PASS")
-    if python_only:
+    if cli_only:
+        log("CLI_ISOLATED_REGRESSION=PASS")
+    elif python_only:
         log("PYTHON_ISOLATED_REGRESSION=PASS")
     else:
         log("ISOLATED_REGRESSION=PASS")
@@ -1368,8 +1467,11 @@ if __name__ == "__main__":
     arguments = sys.argv[1:]
 
     require(
-        arguments in ([], ["--python-only"]),
-        "Usage: python3 engine/test-isolated.py [--python-only]"
+        arguments in ([], ["--python-only"], ["--cli-only"]),
+        "Usage: python3 engine/test-isolated.py [--python-only | --cli-only]"
     )
 
-    main(python_only=arguments == ["--python-only"])
+    main(
+        python_only=arguments == ["--python-only"],
+        cli_only=arguments == ["--cli-only"],
+    )

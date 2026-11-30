@@ -122,6 +122,80 @@ def inspect_internal_network():
     return network
 
 
+
+def settings_mounts_valid(container):
+    """Permit one fixed read-only settings bind, nothing else."""
+    source = "/var/lib/daia/searxng-settings/settings.yml"
+    target = "/run/daia-searxng-settings.yml"
+
+    host = container.get("HostConfig") or {}
+    config = container.get("Config") or {}
+
+    if host.get("Binds"):
+        return False
+
+    env = config.get("Env") or []
+
+    if not isinstance(env, list) or not all(
+        isinstance(value, str) for value in env
+    ):
+        return False
+
+    settings_env = [
+        value for value in env
+        if value.startswith("SEARXNG_SETTINGS_PATH=")
+    ]
+
+    if settings_env != [
+        "SEARXNG_SETTINGS_PATH=" + target
+    ]:
+        return False
+
+    requested = host.get("Mounts") or []
+    actual = container.get("Mounts") or []
+
+    if (
+        not isinstance(requested, list)
+        or not isinstance(actual, list)
+        or len(requested) != 1
+        or len(actual) != 1
+    ):
+        return False
+
+    item = requested[0]
+    mounted = actual[0]
+
+    if not isinstance(item, dict) or not isinstance(mounted, dict):
+        return False
+
+    if not set(item) <= {
+        "Type", "Source", "Target", "ReadOnly",
+        "BindOptions",
+    }:
+        return False
+
+    options = item.get("BindOptions") or {}
+
+    if not isinstance(options, dict):
+        return False
+
+    if not set(options) <= {"Propagation"}:
+        return False
+
+    return (
+        item.get("Type") == "bind"
+        and item.get("Source") == source
+        and item.get("Target") == target
+        and item.get("ReadOnly") is True
+        and options.get("Propagation", "rprivate") == "rprivate"
+        and mounted.get("Type") == "bind"
+        and mounted.get("Source") == source
+        and mounted.get("Destination") == target
+        and mounted.get("RW") is False
+        and mounted.get("Propagation") == "rprivate"
+    )
+
+
 def incomplete_stopped_container(container):
     """Recognize only the narrow, non-adopted pre-egress state."""
     identity = container.get("Id")
@@ -153,9 +227,7 @@ def incomplete_stopped_container(container):
     )
     require(
         not host.get("PortBindings")
-        and not host.get("Binds")
-        and not host.get("Mounts")
-        and not container.get("Mounts"),
+        and settings_mounts_valid(container),
         "Unexpected ports or mounts",
     )
     require(

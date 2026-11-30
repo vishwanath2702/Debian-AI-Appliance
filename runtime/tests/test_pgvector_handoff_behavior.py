@@ -10,7 +10,7 @@ MODULE = ROOT / "runtime/modules/pgvector.sh"
 
 EXPECTED_IMAGE = (
     "sha256:"
-    "366e1863bdeefd735562caf0ebb4c8b05b4cb37bd8eec60d516c9083209746a2"
+    "8bce63b3aa8181e9c040468016e7df9c82fb9400c40df9e731752bed2965d8ef"
 )
 
 

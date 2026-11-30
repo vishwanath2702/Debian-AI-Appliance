@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = ROOT / "payload/patches/open-webui/v0.13.0"
+BASE = ROOT / "payload/patches/open-webui/v0.13.5"
 MODULE = BASE / "patched-middleware.py"
 MANIFEST = BASE / "builtin-tools-opt-in.json"
 VERIFIER = ROOT / "build/verify-openwebui-middleware.py"

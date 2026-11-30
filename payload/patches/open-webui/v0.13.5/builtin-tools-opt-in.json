@@ -1,0 +1,14 @@
+{
+  "component": "open-webui-builtin-tools-opt-in",
+  "deployment_status": "staged-not-active",
+  "explicit_model_capability_preserved": true,
+  "internal_note_exception_preserved": true,
+  "patch_path": "payload/patches/open-webui/v0.13.5/builtin-tools-opt-in.patch",
+  "patch_sha256": "dcd5f02481ee5c73d858cd8d261b6d0debf248450e6650a90d2bbdf3242ce085",
+  "patched_module_sha256": "a1c050babc33be31cc1bbecad1d8f488cb0924241afea2d2f8a06abdf3e2aa3d",
+  "policy": "unspecified-builtin-tools-disabled",
+  "schema_version": 1,
+  "upstream_source_path": "app/backend/open_webui/utils/middleware.py",
+  "upstream_source_sha256": "919b4dc69c6356d65ed1198467710f00933de3b08825f5c5b96a5f3d5f066f7d",
+  "upstream_version": "v0.13.5-slim"
+}

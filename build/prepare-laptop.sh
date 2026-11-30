@@ -153,6 +153,10 @@ PYVERIFY
         return 1
     fi
 
+    python3 -B "$ROOT/build/verify-whichllm-runtime.py" \
+        "$ROOT/build/assets/whichllm-runtime" \
+        "$ROOT/payload/config/whichllm-runtime-provenance.json" || return 1
+
     printf 'CARGO_OFFLINE_TARGET=x86_64-unknown-linux-gnu\n'
 
     if ! CARGO_NET_OFFLINE=true cargo metadata \
@@ -263,7 +267,7 @@ fi
 check_directory \
     "WhichLLM runtime" \
     "$ROOT/build/assets/whichllm-runtime" \
-    "Trusted WhichLLM source not yet resolved"
+    "Pinned authenticated local runtime"
 
 check_file \
     "Ollama archive" \
@@ -273,8 +277,8 @@ check_file \
 
 check_file \
     "Open WebUI image" \
-    "$ROOT/payload/images/open-webui-v0.13.0-slim.tar" \
-    "ghcr.io/open-webui/open-webui:v0.13.0-slim" \
+    "$ROOT/payload/images/open-webui-v0.13.5-slim.tar" \
+    "ghcr.io/open-webui/open-webui:v0.13.5-slim" \
     "Pinned archive SHA256 and image identity"
 
 check_file \

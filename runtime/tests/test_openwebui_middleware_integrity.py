@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "runtime"
 REGISTER = RUNTIME / "daia-openwebui-register-container"
-MODULE = ROOT / "payload/patches/open-webui/v0.13.0/patched-middleware.py"
+MODULE = ROOT / "payload/patches/open-webui/v0.13.5/patched-middleware.py"
 
 sys.path.insert(0, str(RUNTIME))
 

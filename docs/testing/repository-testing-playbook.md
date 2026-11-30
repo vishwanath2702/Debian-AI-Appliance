@@ -109,10 +109,32 @@ Run from the repository root as an ordinary development user.
 
 The default mode exercises the engine library, namespace
 ownership tests, trusted IPC, selected integration targets,
-worker peer authentication and restricted model importer.
+worker peer authentication, restricted model importer, and
+the complete main DAIA CLI unit-test suite.
 
 Step 1572A recorded 901 unique Rust test passes, zero failures
-and one explicitly deferred test.
+and one explicitly deferred test. This historical count does
+not include the subsequently added main CLI regression.
+
+### Targeted main CLI regression
+
+    python3 -B -u engine/test-isolated.py --cli-only
+
+This mode uses the same isolated, nonroot, offline Bubblewrap
+environment as the complete Rust regression.
+
+It discovers and executes the complete main CLI test suite,
+including all five Model Exporter build-selection tests.
+Discovery and successful execution inventories must agree.
+Failed, ignored, filtered, or missing CLI tests prevent a PASS.
+
+The default Rust regression also executes this suite and
+includes its unique passes in the combined Rust total.
+
+No Model Exporter service or privileged operation is started
+by these tests. The Pragna laptop build excludes both exporter
+release executables while retaining the implementation for
+future explicitly selected use.
 
 ### Python regression
 

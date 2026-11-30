@@ -8,8 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "payload/patches/open-webui/v0.13.0/patched-utils.py"
-PATCH = ROOT / "payload/patches/open-webui/v0.13.0/retrieval-utils.patch"
+SOURCE = ROOT / "payload/patches/open-webui/v0.13.5/patched-utils.py"
+PATCH = ROOT / "payload/patches/open-webui/v0.13.5/retrieval-utils.patch"
 REL = Path("app/backend/open_webui/retrieval/utils.py")
 
 
@@ -20,16 +20,16 @@ class PassageQualityTests(unittest.TestCase):
             target = Path(td) / REL
             target.parent.mkdir(parents=True)
             patched = SOURCE.read_bytes()
-            if hashlib.sha256(patched).hexdigest() != "13def3f76610d4e641f22866ef986b3842192f52ec3c241c02be8e51b3e0d932":
+            if hashlib.sha256(patched).hexdigest() != "71db8bf9aea2c6b96e0370eefb22808c5d61b480f067735cb2c53bc8b9ebaa0d":
                 raise AssertionError("Patched module mismatch")
-            if hashlib.sha256(PATCH.read_bytes()).hexdigest() != "1e5eff168d385c34cc6e3938b6ad7b698b5b82436225f7e129adef92a265dc9c":
+            if hashlib.sha256(PATCH.read_bytes()).hexdigest() != "c68079b473a4dc58dd1f8d267a52bcc1eed49712b01784df01355b06280cc76d":
                 raise AssertionError("Patch checksum mismatch")
             target.write_bytes(patched)
             subprocess.run(
                 ["git", "apply", "--reverse", str(PATCH)],
                 cwd=td, check=True, capture_output=True
             )
-            if hashlib.sha256(target.read_bytes()).hexdigest() != "a7ee18365d094a348839d85a77af259530693ba10dc4264f40c757e3755cadfa":
+            if hashlib.sha256(target.read_bytes()).hexdigest() != "8de1b09f5dd92580434d99f8b6e78357b399163beb14f276c088b4b3d7e81568":
                 raise AssertionError("Upstream checksum mismatch")
             subprocess.run(
                 ["git", "apply", str(PATCH)],

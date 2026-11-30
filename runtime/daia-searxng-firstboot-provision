@@ -28,6 +28,13 @@ if searxng_config.enabled() is not True:
     raise SystemExit(1)
 SEARXNG_FEATURE_CHECK
 
+# Provision persistent settings without replacing overrides.
+[[ -f /opt/daia/searxng_config.py &&
+   ! -L /opt/daia/searxng_config.py ]] || exit 1
+[[ "$(stat -c '%u:%g:%a' -- /opt/daia/searxng_config.py)" == "0:0:644" ]] ||
+    exit 1
+/usr/bin/python3 -I -B /opt/daia/searxng_config.py --ensure-settings
+
 # Initialize only when the registration directory and Docker
 # resources satisfy the existing create-only security contract.
 python3 - <<'SEARXNG_INITIALIZER'

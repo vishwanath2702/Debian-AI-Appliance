@@ -5,6 +5,8 @@ import argparse
 import ast
 from pathlib import Path
 import shutil
+import os
+import stat
 
 
 NEEDLE = "click_type=CONTEXT_LENGTH"
@@ -17,40 +19,181 @@ def _daia_parse_context_length(value):
 """
 
 
+def copy_regular_tree(source: Path, destination: Path) -> None:
+    """Copy a private source tree without following symlinks."""
+
+    directory_flags = (
+        os.O_RDONLY
+        | os.O_DIRECTORY
+        | os.O_NOFOLLOW
+        | os.O_CLOEXEC
+    )
+
+    file_flags = (
+        os.O_RDONLY
+        | os.O_NOFOLLOW
+        | os.O_NONBLOCK
+        | os.O_CLOEXEC
+    )
+
+    def identity(info):
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+
+    def copy_directory(fd, target):
+        before = os.fstat(fd)
+
+        for name in sorted(os.listdir(fd)):
+            info = os.stat(
+                name,
+                dir_fd=fd,
+                follow_symlinks=False,
+            )
+
+            output = target / name
+
+            if stat.S_ISDIR(info.st_mode):
+                child = os.open(
+                    name,
+                    directory_flags,
+                    dir_fd=fd,
+                )
+
+                try:
+                    if identity(os.fstat(child)) != identity(info):
+                        raise ValueError("Source directory changed")
+
+                    output.mkdir(mode=0o700)
+                    copy_directory(child, output)
+                    output.chmod(0o755)
+
+                finally:
+                    os.close(child)
+
+            elif stat.S_ISREG(info.st_mode):
+                if info.st_nlink != 1:
+                    raise ValueError("Hard-linked source file: " + name)
+
+                child = os.open(
+                    name,
+                    file_flags,
+                    dir_fd=fd,
+                )
+
+                with os.fdopen(child, "rb") as incoming:
+                    opened = os.fstat(incoming.fileno())
+
+                    if (
+                        not stat.S_ISREG(opened.st_mode)
+                        or identity(opened) != identity(info)
+                        or opened.st_nlink != 1
+                    ):
+                        raise ValueError("Source file changed")
+
+                    with output.open("xb") as outgoing:
+                        shutil.copyfileobj(
+                            incoming,
+                            outgoing,
+                            length=1024 * 1024,
+                        )
+
+                        os.fchmod(
+                            outgoing.fileno(),
+                            0o755 if opened.st_mode & 0o111
+                            else 0o644,
+                        )
+
+                    if identity(os.fstat(incoming.fileno())) != identity(opened):
+                        raise ValueError("Source file changed during copy")
+
+            else:
+                raise ValueError(
+                    "Symlink or special source entry: " + name
+                )
+
+        if identity(os.fstat(fd)) != identity(before):
+            raise ValueError("Source directory changed during copy")
+
+    source_fd = os.open(source, directory_flags)
+
+    try:
+        copy_directory(source_fd, destination)
+    finally:
+        os.close(source_fd)
+
+
 def prepare(source: Path, destination: Path) -> None:
-    if not source.is_dir() or source.is_symlink():
+    source = source.absolute()
+    destination = destination.absolute()
+
+    if (
+        not source.is_dir()
+        or source.is_symlink()
+        or source.resolve() != source
+    ):
         raise ValueError("Source runtime must be a real directory")
-    if destination.exists() or destination.is_symlink():
-        raise ValueError("Destination must not exist")
 
-    cli = source / "whichllm" / "cli.py"
-    if not cli.is_file() or cli.is_symlink():
-        raise ValueError("WhichLLM CLI source unavailable")
+    if (
+        destination.exists()
+        or destination.is_symlink()
+        or destination.parent.resolve() != destination.parent
+        or destination.is_relative_to(source)
+    ):
+        raise ValueError("Unsafe or existing destination")
 
-    original = cli.read_text()
-    if original.count(NEEDLE) != 4:
-        raise ValueError("Unexpected upstream CLI compatibility contract")
-    if "_daia_parse_context_length" in original:
-        raise ValueError("Compatibility patch already present")
+    # mkdir is exclusive. Only a newly created destination
+    # belongs to this invocation.
+    destination.mkdir(mode=0o700)
 
-    updated = original.replace(NEEDLE, REPLACEMENT)
-    tree = ast.parse(updated)
-    imports = [
-        node for node in tree.body
-        if isinstance(node, (ast.Import, ast.ImportFrom))
-    ]
-    if not imports:
-        raise ValueError("CLI imports missing")
+    try:
+        copy_regular_tree(source, destination)
 
-    position = max(node.end_lineno for node in imports)
-    parts = updated.splitlines(keepends=True)
-    parts.insert(position, "\n" + HELPER)
-    updated = "".join(parts)
-    ast.parse(updated)
+        cli = destination / "whichllm" / "cli.py"
 
-    shutil.copytree(source, destination, symlinks=False)
-    (destination / "whichllm" / "cli.py").write_text(updated)
-    patch_integrated_gpu_compatibility(destination)
+        if not cli.is_file() or cli.is_symlink():
+            raise ValueError("WhichLLM CLI source unavailable")
+
+        original = cli.read_text(encoding="utf-8")
+
+        if original.count(NEEDLE) != 4:
+            raise ValueError("Unexpected upstream CLI compatibility contract")
+
+        if "_daia_parse_context_length" in original:
+            raise ValueError("Compatibility patch already present")
+
+        updated = original.replace(NEEDLE, REPLACEMENT)
+        tree = ast.parse(updated)
+
+        imports = [
+            node for node in tree.body
+            if isinstance(node, (ast.Import, ast.ImportFrom))
+        ]
+
+        if not imports:
+            raise ValueError("CLI imports missing")
+
+        position = max(node.end_lineno for node in imports)
+
+        parts = updated.splitlines(keepends=True)
+        parts.insert(position, "\n" + HELPER)
+
+        updated = "".join(parts)
+        ast.parse(updated)
+
+        cli.write_text(updated, encoding="utf-8")
+
+        patch_integrated_gpu_compatibility(destination)
+
+        destination.chmod(0o755)
+
+    except BaseException:
+        shutil.rmtree(destination)
+        raise
 
 
 INTEL_SHARED_MEMORY_NEEDLE = (

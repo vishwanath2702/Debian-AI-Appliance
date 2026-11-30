@@ -67,6 +67,121 @@ def network(name, internal, component):
     return value
 
 
+
+def settings_mounts_valid(container):
+    """Permit one fixed read-only settings bind, nothing else."""
+    source = "/var/lib/daia/searxng-settings/settings.yml"
+    target = "/run/daia-searxng-settings.yml"
+
+    host = container.get("HostConfig") or {}
+    config = container.get("Config") or {}
+
+    if host.get("Binds"):
+        return False
+
+    env = config.get("Env") or []
+
+    if not isinstance(env, list) or not all(
+        isinstance(value, str) for value in env
+    ):
+        return False
+
+    settings_env = [
+        value for value in env
+        if value.startswith("SEARXNG_SETTINGS_PATH=")
+    ]
+
+    if settings_env != [
+        "SEARXNG_SETTINGS_PATH=" + target
+    ]:
+        return False
+
+    requested = host.get("Mounts") or []
+    actual = container.get("Mounts") or []
+
+    if (
+        not isinstance(requested, list)
+        or not isinstance(actual, list)
+        or len(requested) != 1
+        or len(actual) != 1
+    ):
+        return False
+
+    item = requested[0]
+    mounted = actual[0]
+
+    if not isinstance(item, dict) or not isinstance(mounted, dict):
+        return False
+
+    if not set(item) <= {
+        "Type", "Source", "Target", "ReadOnly",
+        "BindOptions",
+    }:
+        return False
+
+    options = item.get("BindOptions") or {}
+
+    if not isinstance(options, dict):
+        return False
+
+    if not set(options) <= {"Propagation"}:
+        return False
+
+    return (
+        item.get("Type") == "bind"
+        and item.get("Source") == source
+        and item.get("Target") == target
+        and item.get("ReadOnly") is True
+        and options.get("Propagation", "rprivate") == "rprivate"
+        and mounted.get("Type") == "bind"
+        and mounted.get("Source") == source
+        and mounted.get("Destination") == target
+        and mounted.get("RW") is False
+        and mounted.get("Propagation") == "rprivate"
+    )
+
+
+def verify_settings_file():
+    import stat
+
+    for directory in ("/opt", "/opt/daia"):
+        info = os.lstat(directory)
+
+        require(
+            stat.S_ISDIR(info.st_mode)
+            and info.st_uid == 0
+            and not info.st_mode & 0o022,
+            "Untrusted SearXNG configuration ancestor",
+        )
+
+    path = "/opt/daia/searxng_config.py"
+    info = os.lstat(path)
+
+    require(
+        stat.S_ISREG(info.st_mode)
+        and info.st_uid == 0
+        and info.st_gid == 0
+        and stat.S_IMODE(info.st_mode) == 0o644,
+        "Untrusted SearXNG configuration module",
+    )
+
+    result = subprocess.run(
+        [
+            "/usr/bin/python3", "-I", "-B",
+            path, "--verify-settings",
+        ],
+        capture_output=True,
+        timeout=10,
+        check=False,
+    )
+
+    require(
+        result.returncode == 0
+        and result.stdout == b"SEARXNG_SETTINGS=PASS\n",
+        "SearXNG persistent settings verification failed",
+    )
+
+
 def verify(expected_id):
     require(os.geteuid() == 0, "Root required")
     require(valid_id(expected_id), "Invalid container identity")
@@ -117,12 +232,11 @@ def verify(expected_id):
         not host.get("PortBindings"),
         "Published ports forbidden",
     )
-    require(not host.get("Binds"), "Host binds forbidden")
-    require(not host.get("Mounts"), "Host mounts forbidden")
     require(
-        not container.get("Mounts"),
-        "Unexpected container mounts",
+        settings_mounts_valid(container),
+        "Unexpected settings mount contract",
     )
+    verify_settings_file()
 
     attachments = (
         (container.get("NetworkSettings") or {}).get("Networks")
@@ -202,7 +316,8 @@ def verify(expected_id):
     )
     require(
         again[0].get("Id") == expected_id
-        and again[0].get("Image") == IMAGE,
+        and again[0].get("Image") == IMAGE
+        and settings_mounts_valid(again[0]),
         "Container identity changed",
     )
 

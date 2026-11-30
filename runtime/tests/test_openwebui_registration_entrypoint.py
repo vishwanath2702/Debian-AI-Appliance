@@ -19,7 +19,7 @@ class OpenWebUIRegistrationEntrypointTests(unittest.TestCase):
 
     def test_uses_pinned_image_identity(self):
         self.assertIn(
-            "sha256:e29d4d2457b54bb14434bee2666420e822cb0e9389466f02405d69fa7fd8d06c",
+            "sha256:ac84352b677ab62ebcd82b0c514eb285020c68389b1cd81f9672de10dd87cec6",
             self.source,
         )
 

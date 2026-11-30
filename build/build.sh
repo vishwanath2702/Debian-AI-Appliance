@@ -122,11 +122,13 @@ echo "[3/5] Building DAIA payload..."
 
 echo
 echo "[4/5] Building DAIA release binaries..."
-cargo build \
-    --release \
+cargo build --release --locked --offline \
     --manifest-path "$PROJECT_ROOT/engine/Cargo.toml" \
-    -p cli \
-    -p tui
+    -p cli --bin daia --bin daia-model-import
+
+cargo build --release --locked --offline \
+    --manifest-path "$PROJECT_ROOT/engine/Cargo.toml" \
+    -p tui --bin daia-tui
 
 echo
 ollama_approval_args=()
@@ -143,7 +145,7 @@ case "${DAIA_OLLAMA_OFFLINE_APPROVED:-false}" in
 esac
 
 echo "[5/5] Building DAIA ISO with Rust engine..."
-"$PROJECT_ROOT/engine/target/release/daia"     build-iso     desktop     "$WORK_DIR/rootfs"     "$SOURCE_ISO"     "$WORK_DIR/iso-build"     "$OUTPUT_ISO"     "$WORK_DIR/payload/daia" "${ollama_approval_args[@]}"
+DAIA_BUILD_MODEL_EXPORTER=disabled "$PROJECT_ROOT/engine/target/release/daia"     build-iso     desktop     "$WORK_DIR/rootfs"     "$SOURCE_ISO"     "$WORK_DIR/iso-build"     "$OUTPUT_ISO"     "$WORK_DIR/payload/daia" "${ollama_approval_args[@]}"
 
 echo
 echo "Calculating SHA256..."

@@ -22,6 +22,7 @@ def fixture():
         "Name": "/daia-searxng",
         "Image": "sha256:be131d45cb5daf22a1f47c530b6d11063c76e53bf0efa99d047b07e4b3d4274d",
         "Config": {
+            "Env": ["SEARXNG_SETTINGS_PATH=/run/daia-searxng-settings.yml"],
             "Labels": {
                 "org.daia.component": "searxng",
                 "org.daia.managed": "true",
@@ -33,9 +34,9 @@ def fixture():
             "NetworkMode": "daia-rag-internal",
             "PortBindings": {},
             "Binds": None,
-            "Mounts": None,
+            "Mounts": [{"Type": "bind", "Source": "/var/lib/daia/searxng-settings/settings.yml", "Target": "/run/daia-searxng-settings.yml", "ReadOnly": True}],
         },
-        "Mounts": [],
+        "Mounts": [{"Type": "bind", "Source": "/var/lib/daia/searxng-settings/settings.yml", "Destination": "/run/daia-searxng-settings.yml", "RW": False, "Propagation": "rprivate"}],
         "State": {
             "Running": True,
             "Paused": False,
@@ -106,7 +107,10 @@ class SearxngSecurityTests(unittest.TestCase):
 
         with patch.dict(
             verify.__globals__,
-            {"inspect": mock_inspect},
+            {
+                "inspect": mock_inspect,
+                "verify_settings_file": lambda: None,
+            },
         ):
             with patch("os.geteuid", return_value=0):
                 if allowed:
@@ -236,6 +240,53 @@ class SearxngSecurityTests(unittest.TestCase):
             c["NetworkSettings"]["Networks"][
                 "daia-searxng-egress"
             ].update(NetworkID="d" * 64),
+            False,
+        )
+
+
+    def test_missing_settings_mount_rejected(self):
+        self.check(
+            lambda c, i, e: c.update(Mounts=[]),
+            False,
+        )
+
+    def test_writable_settings_mount_rejected(self):
+        self.check(
+            lambda c, i, e: c["Mounts"][0].update(RW=True),
+            False,
+        )
+
+    def test_wrong_settings_source_rejected(self):
+        self.check(
+            lambda c, i, e:
+                c["Mounts"][0].update(Source="/etc/shadow"),
+            False,
+        )
+
+    def test_extra_host_mount_rejected(self):
+        self.check(
+            lambda c, i, e:
+                c["HostConfig"]["Mounts"].append(
+                    {"Type": "bind", "Source": "/"}
+                ),
+            False,
+        )
+
+    def test_settings_environment_override_rejected(self):
+        self.check(
+            lambda c, i, e:
+                c["Config"]["Env"].append(
+                    "SEARXNG_SETTINGS_PATH=/tmp/foreign.yml"
+                ),
+            False,
+        )
+
+    def test_bind_propagation_rejected(self):
+        self.check(
+            lambda c, i, e:
+                c["HostConfig"]["Mounts"][0].update(
+                    BindOptions={"Propagation": "rshared"}
+                ),
             False,
         )
 

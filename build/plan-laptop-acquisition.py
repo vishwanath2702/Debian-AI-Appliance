@@ -10,13 +10,19 @@ import sys
 METHODS = {
     "debian": "official_signed_release",
     "ollama": "pinned_release",
-    "open-webui": "none",
+    "open-webui": "pinned_oci",
     "pgvector": "pinned_oci",
     "tika": "pinned_oci",
-    "whichllm": "none",
+    "whichllm": "pinned_local_runtime",
+    "searxng": "pinned_oci",
+    "docker": "target_apt",
+    "embedding-model": "pinned_local_archive",
 }
 
-BLOCKED = {"open-webui", "whichllm"}
+BLOCKED = set()
+
+ASSET_CONTRACTS = {'debian': {'kind': 'signed_iso', 'policy': 'build/debian-release.json', 'destination': 'iso/debian-13.8.0-amd64-netinst.iso'}, 'ollama': {'kind': 'release_archive', 'policy': 'build/ollama-release.json', 'destination': 'payload/packages/ollama/ollama-linux-amd64.tar.zst'}, 'open-webui': {'kind': 'oci_archive', 'policy': 'payload/config/pragna.conf', 'destination_key': 'DAIA_OPEN_WEBUI_IMAGE', 'reference_key': 'DAIA_OPEN_WEBUI_IMAGE_REF', 'archive_hash_key': 'DAIA_OPEN_WEBUI_ARCHIVE_SHA256', 'digest_key': 'DAIA_OPEN_WEBUI_IMAGE_DIGEST'}, 'pgvector': {'kind': 'oci_archive', 'policy': 'payload/config/pragna.conf', 'destination_key': 'DAIA_PGVECTOR_IMAGE', 'reference_key': 'DAIA_PGVECTOR_IMAGE_REF', 'digest_key': 'DAIA_PGVECTOR_IMAGE_DIGEST', 'archive_hash_key': 'DAIA_PGVECTOR_ARCHIVE_SHA256'}, 'tika': {'kind': 'oci_archive', 'policy': 'payload/config/pragna.conf', 'destination_key': 'DAIA_TIKA_IMAGE', 'reference_key': 'DAIA_TIKA_IMAGE_REF', 'digest_key': 'DAIA_TIKA_IMAGE_DIGEST', 'archive_hash_key': 'DAIA_TIKA_ARCHIVE_SHA256'}, 'whichllm': {'kind': 'prepared_runtime', 'policy': 'payload/config/whichllm-runtime-provenance.json', 'destination': 'build/assets/whichllm-runtime'}, 'searxng': {'kind': 'oci_archive', 'policy': 'payload/config/pragna.conf', 'destination_key': 'DAIA_SEARXNG_IMAGE', 'reference_key': 'DAIA_SEARXNG_IMAGE_REF', 'digest_key': 'DAIA_SEARXNG_IMAGE_DIGEST', 'archive_hash_key': 'DAIA_SEARXNG_ARCHIVE_SHA256'}, 'docker': {'kind': 'package_cache', 'policy': 'build/docker-target-acquire.py', 'destination_key': 'DAIA_DOCKER_SOURCE'}, 'embedding-model': {'kind': 'model_archive', 'policy': 'payload/config/pragna.conf', 'destination_key': 'DAIA_EMBEDDING_MODEL_ARCHIVE', 'archive_hash_key': 'DAIA_EMBEDDING_MODEL_ARCHIVE_SHA256'}}
+
 
 POLICY = {
     "schema_version": 1,
@@ -59,6 +65,16 @@ def load_manifest(path):
             raise ValueError("Unknown or duplicate asset")
 
         seen.add(name)
+
+        contract = {
+            key: value
+            for key, value in asset.items()
+            if key not in ("id", "method", "status")
+        }
+        if contract != ASSET_CONTRACTS[name]:
+            raise ValueError(
+                "Unexpected asset contract: " + name
+            )
 
         if asset.get("method") != METHODS[name]:
             raise ValueError("Unsafe acquisition method: " + name)
@@ -135,10 +151,39 @@ def plan(root, manifest):
 
         path = safe_path(root, relative)
 
-        if name == "whichllm" and path.is_dir():
+        policy_path = safe_path(root, asset["policy"])
+        if not policy_path.is_file():
+            raise ValueError("Missing asset policy: " + name)
+
+        for field in ("digest_key", "archive_hash_key"):
+            key = asset.get(field)
+            if key is None:
+                continue
+
+            value = config.get(key, "")
+            pattern = (
+                r"sha256:[0-9a-f]{64}"
+                if field == "digest_key"
+                else r"[0-9a-f]{64}"
+            )
+
+            if not re.fullmatch(pattern, value):
+                raise ValueError("Invalid asset pin: " + name)
+
+        reference_key = asset.get("reference_key")
+        if reference_key and not config.get(reference_key):
+            raise ValueError("Missing image reference: " + name)
+
+        directory_asset = name in ("whichllm", "docker")
+
+        if directory_asset and path.is_dir():
             presence = "directory_present_unverified"
-            action = "VERIFY_EXISTING_DIRECTORY"
-        elif path.is_file():
+            action = (
+                "VERIFY_TARGET_PACKAGE_CACHE"
+                if name == "docker"
+                else "VERIFY_EXISTING_DIRECTORY"
+            )
+        elif not directory_asset and path.is_file():
             presence = "present_unverified"
             action = "VERIFY_EXISTING_ASSET"
         elif path.exists():
@@ -146,11 +191,12 @@ def plan(root, manifest):
             action = "STOP_UNSAFE_ASSET_PATH"
         else:
             presence = "missing"
-            action = (
-                "BLOCKED_UNRESOLVED_PROVENANCE"
-                if name in BLOCKED
-                else "APPROVAL_REQUIRED_BEFORE_ACQUISITION"
-            )
+            if name in BLOCKED:
+                action = "BLOCKED_UNRESOLVED_PROVENANCE"
+            elif name in ("embedding-model", "whichllm"):
+                action = "BLOCKED_NO_ACQUISITION_METHOD"
+            else:
+                action = "APPROVAL_REQUIRED_BEFORE_ACQUISITION"
 
         results.append({
             "id": name,

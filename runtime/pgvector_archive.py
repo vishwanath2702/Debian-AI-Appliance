@@ -9,7 +9,7 @@ import os
 import stat
 import sys
 
-EXPECTED_SHA = "5d903322c843abad607f7fa9349b0b7a1c1a53c02b1306eada13451d2a367228"
+EXPECTED_SHA = "18cbe7c5ea56792bc93fc1ee70246ccc9510b4214be87c54fc299c15f51902bd"
 
 
 def verified_archive(path, expected_sha=EXPECTED_SHA):

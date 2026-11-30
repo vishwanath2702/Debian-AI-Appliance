@@ -729,35 +729,35 @@ stage_runtime()
 
     # Stage pinned Open WebUI middleware without modifying the image.
     python3 "$PROJECT_ROOT/build/verify-openwebui-middleware.py" \
-        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.0/patched-middleware.py" \
-        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.0/builtin-tools-opt-in.json" \
+        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.5/patched-middleware.py" \
+        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.5/builtin-tools-opt-in.json" \
         || return 1
 
     stage_build_file \
-        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.0/patched-middleware.py" \
+        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.5/patched-middleware.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-middleware.py" \
         0644 || return 1
 
     python3 "$PROJECT_ROOT/build/verify-openwebui-middleware.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-middleware.py" \
-        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.0/builtin-tools-opt-in.json" \
+        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.5/builtin-tools-opt-in.json" \
         || return 1
 
     # Stage the independently pinned Open WebUI retrieval correction.
     # This does not modify the original immutable Docker image.
     python3 "$PROJECT_ROOT/build/verify-openwebui-rag-module.py" \
-        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.0/patched-utils.py" \
-        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.0/patched-utils.json" \
+        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.5/patched-utils.py" \
+        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.5/patched-utils.json" \
         || return 1
 
     stage_build_file \
-        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.0/patched-utils.py" \
+        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.5/patched-utils.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-retrieval-utils.py" \
         0644 || return 1
 
     python3 "$PROJECT_ROOT/build/verify-openwebui-rag-module.py" \
         "$DAIA_WORKSPACE/usr/libexec/daia-openwebui-retrieval-utils.py" \
-        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.0/patched-utils.json" \
+        "$PROJECT_ROOT/payload/patches/open-webui/v0.13.5/patched-utils.json" \
         || return 1
 
 
@@ -889,6 +889,13 @@ stage_runtime()
     if [[ ! -d "$whichllm_source" || -L "$whichllm_source" ]]; then
         log_error "Prepared WhichLLM runtime source is missing or unsafe"
         return 1
+    fi
+
+    if [[ "$whichllm_source" == "$PROJECT_ROOT/build/assets/whichllm-runtime" ]]; then
+        /usr/bin/python3 -B "$PROJECT_ROOT/build/verify-whichllm-runtime.py" \
+            "$whichllm_source" \
+            "$PROJECT_ROOT/payload/config/whichllm-runtime-provenance.json" ||
+            return 1
     fi
 
     if [[ -d "$whichllm_source" ]]; then
@@ -1339,7 +1346,7 @@ stage_offline_components()
             "$PROJECT_ROOT/payload/artifact-manifests/open-webui.yaml" \
             "$DAIA_OPEN_WEBUI_IMAGE_ABS" \
             "$DAIA_OPEN_WEBUI_ARCHIVE_SHA256" \
-            "payload/images/open-webui-v0.13.0-slim.tar" \
+            "payload/images/open-webui-v0.13.5-slim.tar" \
             "opt/daia/payload/images/open-webui.tar" \
             "Open WebUI container image staged successfully." || return 1
     fi

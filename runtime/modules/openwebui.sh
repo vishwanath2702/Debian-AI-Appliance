@@ -460,7 +460,7 @@ openwebui_install() {
 
     # The image archive is checked during payload construction.
     # Docker must execute only the pinned immutable image ID.
-    local expected_image="sha256:e29d4d2457b54bb14434bee2666420e822cb0e9389466f02405d69fa7fd8d06c"
+    local expected_image="sha256:ac84352b677ab62ebcd82b0c514eb285020c68389b1cd81f9672de10dd87cec6"
     local loaded_image_id
     local container_id
 
@@ -492,6 +492,28 @@ openwebui_install() {
         return 1
     fi
 
+
+    # Feature defaults only. PersistentConfig remains enabled,
+    # and an existing application database retains user choices.
+    local -a application_defaults=()
+
+    if [[ "${DAIA_ENABLE_SEARXNG:-false}" == "true" ]]; then
+        application_defaults+=(
+            --env "ENABLE_WEB_SEARCH=true"
+            --env "WEB_SEARCH_ENGINE=searxng"
+            --env "SEARXNG_QUERY_URL=http://daia-searxng:8080/search?q=<query>&format=json"
+            --env "BYPASS_WEB_SEARCH_WEB_LOADER=true"
+            --env "BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL=false"
+        )
+    fi
+
+    if [[ "${DAIA_ENABLE_TIKA:-false}" == "true" ]]; then
+        application_defaults+=(
+            --env "CONTENT_EXTRACTION_ENGINE=tika"
+            --env "TIKA_SERVER_URL=http://daia-tika:9998"
+        )
+    fi
+
     # Create only. Never start an unregistered container.
     if ! container_id="$(docker container create \
         --network daia-rag-internal \
@@ -501,6 +523,7 @@ openwebui_install() {
         --security-opt no-new-privileges:true \
         --env "PORT=3000" \
         --env "VECTOR_DB=pgvector" \
+        "${application_defaults[@]}" \
         --volume "${volume_name}:/app/backend/data" \
         --mount "type=bind,src=/var/lib/daia/pgvector/openwebui-password,dst=/run/secrets/daia-openwebui-pgvector-password,readonly" \
         --mount "type=bind,src=/usr/libexec/daia-openwebui-rag-entrypoint.py,dst=/usr/local/bin/daia-openwebui-rag-entrypoint.py,readonly" \

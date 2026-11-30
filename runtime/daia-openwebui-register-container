@@ -114,7 +114,7 @@ def _bind_trusted_dependencies():
 
 
 EXPECTED_IMAGE = (
-    "sha256:e29d4d2457b54bb14434bee2666420e822cb0e9389466f02405d69fa7fd8d06c"
+    "sha256:ac84352b677ab62ebcd82b0c514eb285020c68389b1cd81f9672de10dd87cec6"
 )
 
 
@@ -199,7 +199,7 @@ def inspect_container_security(container_id: str) -> None:
 
 
 OPENWEBUI_RETRIEVAL_MODULE = "/usr/libexec/daia-openwebui-retrieval-utils.py"
-OPENWEBUI_RETRIEVAL_SHA256 = "13def3f76610d4e641f22866ef986b3842192f52ec3c241c02be8e51b3e0d932"
+OPENWEBUI_RETRIEVAL_SHA256 = "71db8bf9aea2c6b96e0370eefb22808c5d61b480f067735cb2c53bc8b9ebaa0d"
 
 
 def verify_retrieval_module_integrity(path=OPENWEBUI_RETRIEVAL_MODULE):
@@ -245,7 +245,7 @@ def verify_retrieval_module_integrity(path=OPENWEBUI_RETRIEVAL_MODULE):
 
 
 OPENWEBUI_MIDDLEWARE_MODULE = "/usr/libexec/daia-openwebui-middleware.py"
-OPENWEBUI_MIDDLEWARE_SHA256 = "a8b1bb595fdbb0bc3cfeb8600e16b59c694f88b2163244fed0342cee46ad93b8"
+OPENWEBUI_MIDDLEWARE_SHA256 = "a1c050babc33be31cc1bbecad1d8f488cb0924241afea2d2f8a06abdf3e2aa3d"
 
 
 def verify_middleware_module_integrity(path=OPENWEBUI_MIDDLEWARE_MODULE):

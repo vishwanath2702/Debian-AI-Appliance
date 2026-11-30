@@ -62,6 +62,7 @@ def container(attachments=None):
         "Name": "/" + assessor.NAME,
         "Image": assessor.IMAGE,
         "Config": {
+            "Env": ["SEARXNG_SETTINGS_PATH=/run/daia-searxng-settings.yml"],
             "Labels": {
                 "org.daia.component": "searxng",
                 "org.daia.managed": "true",
@@ -73,10 +74,10 @@ def container(attachments=None):
             "NetworkMode": assessor.INTERNAL,
             "PortBindings": {},
             "Binds": [],
-            "Mounts": [],
+            "Mounts": [{"Type": "bind", "Source": "/var/lib/daia/searxng-settings/settings.yml", "Target": "/run/daia-searxng-settings.yml", "ReadOnly": True}],
             "RestartPolicy": {"Name": "no"},
         },
-        "Mounts": [],
+        "Mounts": [{"Type": "bind", "Source": "/var/lib/daia/searxng-settings/settings.yml", "Destination": "/run/daia-searxng-settings.yml", "RW": False, "Propagation": "rprivate"}],
         "State": {
             "Running": False,
             "Paused": False,
