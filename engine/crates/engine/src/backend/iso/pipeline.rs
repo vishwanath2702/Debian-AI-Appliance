@@ -170,7 +170,7 @@ mod tests {
         create_executable(
             &mksquashfs,
             r#"#!/bin/sh
-if [ "$1" = "--version" ]; then
+if [ "$#" -eq 1 ] && [ "$1" = "-version" ]; then
     echo "mksquashfs test version"
     exit 0
 fi
@@ -212,7 +212,7 @@ exit 0
         create_executable(
             path,
             r#"#!/bin/sh
-if [ "$1" = "--version" ]; then
+if [ "$#" -eq 1 ] && [ "$1" = "-version" ]; then
     echo "mksquashfs test version"
     exit 0
 fi

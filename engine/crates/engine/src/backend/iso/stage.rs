@@ -153,18 +153,18 @@ impl ToolValidationStage {
     /// # Errors
     ///
     /// Returns an error if any required tool cannot be executed or its
-    /// `--version` command exits unsuccessfully.
+    /// tool-specific version command exits unsuccessfully.
     pub fn run(context: &IsoContext) -> io::Result<()> {
-        validate_tool(&context.config.mksquashfs_command)?;
-        validate_tool(&context.config.xorriso_command)?;
-        validate_tool(&context.config.grub_mkrescue_command)?;
-        validate_tool(Path::new("/usr/bin/python3"))?;
+        validate_tool(&context.config.mksquashfs_command, "-version")?;
+        validate_tool(&context.config.xorriso_command, "--version")?;
+        validate_tool(&context.config.grub_mkrescue_command, "--version")?;
+        validate_tool(Path::new("/usr/bin/python3"), "--version")?;
         Ok(())
     }
 }
 
-fn validate_tool(command: &Path) -> io::Result<()> {
-    match Command::new(command).arg("--version").status() {
+fn validate_tool(command: &Path, version_arg: &str) -> io::Result<()> {
+    match Command::new(command).arg(version_arg).status() {
         Ok(status) if status.success() => Ok(()),
         Ok(status) => Err(io::Error::other(format!(
             "required tool failed: {} ({status})",
@@ -1527,16 +1527,45 @@ exit 0
     #[test]
     fn accepts_tool_with_successful_version_command() {
         let directory = TestDirectory::create();
-        let tool = directory.create_executable("tool", "#!/bin/sh\nexit 0\n");
 
-        validate_tool(&tool).expect("successful version command should be accepted");
+        let squashfs = directory.create_executable(
+            "strict-squashfs",
+            "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = \"-version\" ]\n",
+        );
+
+        let xorriso = directory.create_executable(
+            "strict-xorriso",
+            "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = \"--version\" ]\n",
+        );
+
+        let grub = directory.create_executable(
+            "strict-grub",
+            "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = \"--version\" ]\n",
+        );
+
+        assert!(validate_tool(&squashfs, "--version").is_err());
+        assert!(validate_tool(&xorriso, "-version").is_err());
+        assert!(validate_tool(&grub, "-version").is_err());
+
+        let context = IsoContext {
+            config: IsoConfig {
+                mksquashfs_command: squashfs,
+                xorriso_command: xorriso,
+                grub_mkrescue_command: grub,
+                ..iso_context(Path::new("debian.iso"), None).config
+            },
+            state: IsoState::default(),
+        };
+
+        ToolValidationStage::run(&context)
+            .expect("each build tool must receive its supported version argument");
     }
     #[test]
     fn rejects_missing_tool() {
         let directory = TestDirectory::create();
         let tool = directory.path().join("missing-tool");
 
-        let error = validate_tool(&tool).expect_err("missing tool should be rejected");
+        let error = validate_tool(&tool, "--version").expect_err("missing tool should be rejected");
 
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     }
@@ -1567,7 +1596,7 @@ exit 0
         let directory = TestDirectory::create();
         let tool = directory.create_file("tool");
 
-        let error = validate_tool(&tool).expect_err("non-executable tool should be rejected");
+        let error = validate_tool(&tool, "--version").expect_err("non-executable tool should be rejected");
 
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
     }
