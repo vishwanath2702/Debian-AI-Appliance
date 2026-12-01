@@ -119,6 +119,23 @@ impl MmdebstrapBootstrapper {
             .arg(root)
             .arg(config.mirror());
 
+        // An explicit mirror suppresses mmdebstrap's automatic
+        // stable security and updates repositories.
+        // Keep Backports opt-in through package manifests.
+        if config.release() == "trixie" {
+            let components = config.components().join(" ");
+            command
+                .arg(format!(
+                    "deb {} trixie-updates {}",
+                    config.mirror(),
+                    components
+                ))
+                .arg(format!(
+                    "deb https://deb.debian.org/debian-security trixie-security {}",
+                    components
+                ));
+        }
+
         command
     }
 
@@ -325,8 +342,56 @@ mod tests {
                 OsStr::new("trixie"),
                 OsStr::new("/target"),
                 OsStr::new("https://deb.debian.org/debian"),
+                OsStr::new(
+                    "deb https://deb.debian.org/debian trixie-updates main non-free-firmware",
+                ),
+                OsStr::new(
+                    "deb https://deb.debian.org/debian-security trixie-security main non-free-firmware",
+                ),
             ]
         );
+    }
+
+    #[test]
+    fn trixie_bootstrap_enables_supported_repositories_only() {
+        let config = BootstrapConfig::default();
+
+        let command = MmdebstrapBootstrapper::new()
+            .command_for_root(std::path::Path::new("/target"), &config);
+
+        let arguments = command
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            arguments
+                .iter()
+                .filter(|argument| argument.contains("trixie-updates"))
+                .count(),
+            1
+        );
+
+        assert_eq!(
+            arguments
+                .iter()
+                .filter(|argument| argument.contains("trixie-security"))
+                .count(),
+            1
+        );
+
+        assert!(arguments.iter().any(|argument| argument ==
+            "deb https://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware"));
+
+        assert!(arguments.iter().any(|argument| argument ==
+            "deb https://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware"));
+
+        assert!(!arguments.iter().any(|argument|
+            argument.contains("trixie-backports")
+                || argument.contains("trusted=yes")
+                || argument.contains("allow-insecure")
+                || argument.contains("allow-unauthenticated")
+        ));
     }
 
     #[test]

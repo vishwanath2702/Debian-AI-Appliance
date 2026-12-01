@@ -1214,7 +1214,7 @@ print("SANDBOX_PREFLIGHT=PASS")
             ))
 
             require(
-                len(discovered) == 882,
+                len(discovered) == 896,
                 f"Unexpected unit test count: {len(discovered)}"
             )
 
@@ -1241,7 +1241,7 @@ print("SANDBOX_PREFLIGHT=PASS")
 
             require(
                 summary(output) ==
-                ("ok", 878, 0, 4, 0, 0),
+                ("ok", 892, 0, 4, 0, 0),
                 "Unexpected ordinary regression accounting"
             )
 
@@ -1291,7 +1291,7 @@ print("SANDBOX_PREFLIGHT=PASS")
 
                 require(
                     summary(output) ==
-                    ("ok", 1, 0, 0, 0, 881),
+                    ("ok", 1, 0, 0, 0, 895),
                     f"Ownership accounting failed: {name}"
                 )
 
@@ -1314,14 +1314,14 @@ print("SANDBOX_PREFLIGHT=PASS")
 
             require(
                 summary(output) ==
-                ("ok", 1, 0, 0, 0, 881),
+                ("ok", 1, 0, 0, 0, 895),
                 "Trusted IPC accounting failed"
             )
 
-            log("ORDINARY_UNIT_TESTS_PASSED=878")
+            log("ORDINARY_UNIT_TESTS_PASSED=892")
             log("OWNERSHIP_UNIT_TESTS_PASSED=2")
             log("TRUSTED_IPC_TESTS_PASSED=1")
-            log("TOTAL_UNIQUE_UNIT_TESTS_PASSED=881")
+            log("TOTAL_UNIQUE_UNIT_TESTS_PASSED=895")
 
             integrations = {
                 ("engine", "planning_pipeline"):
@@ -1407,7 +1407,7 @@ print("SANDBOX_PREFLIGHT=PASS")
             log("EXACT_WORKER_PEER_AUTHENTICATION=PASS")
             log("WORKER_PEER_TESTS_PASSED=1")
 
-            log("TOTAL_UNIQUE_TESTS_PASSED=884")
+            log("TOTAL_UNIQUE_TESTS_PASSED=898")
 
             importer_output = run(
                 sandbox() + [
@@ -1441,7 +1441,7 @@ print("SANDBOX_PREFLIGHT=PASS")
             log("EXCLUSIVE_IMPORT_LOCK_REGRESSION=PASS")
             cli_passed = cli_regression(sandbox, marker, cargo)
 
-            log(f"COMBINED_UNIQUE_RUST_TESTS_PASSED={901 + cli_passed}")
+            log(f"COMBINED_UNIQUE_RUST_TESTS_PASSED={915 + cli_passed}")
 
             log("TOTAL_TESTS_FAILED=0")
             log("TOTAL_TESTS_DEFERRED=1")

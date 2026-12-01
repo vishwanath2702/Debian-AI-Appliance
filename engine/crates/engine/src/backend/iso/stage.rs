@@ -307,11 +307,11 @@ impl KernelStage {
     ///
     /// # Errors
     ///
-    /// Returns an error if the boot directory cannot be read, no kernel is
-    /// found, or more than one kernel is present.
+    /// Returns an error if a consistent kernel and initramfs pair
+    /// cannot be selected from the prepared root filesystem.
     pub fn run(context: &IsoContext) -> io::Result<PathBuf> {
-        let boot_directory = context.config.rootfs.join("boot");
-        find_kernel(&boot_directory)
+        select_boot_pair(&context.config.rootfs)
+            .map(|(kernel, _)| kernel)
     }
 }
 /// Discovers the initramfs in the prepared root filesystem.
@@ -322,12 +322,11 @@ impl InitramfsStage {
     ///
     /// # Errors
     ///
-    /// Returns an error if the boot directory cannot be read, no initramfs is
-    /// found, or more than one initramfs is present.
+    /// Returns an error if a consistent kernel and initramfs pair
+    /// cannot be selected from the prepared root filesystem.
     pub fn run(context: &IsoContext) -> io::Result<PathBuf> {
-        let boot_directory = context.config.rootfs.join("boot");
-
-        find_initramfs(&boot_directory)
+        select_boot_pair(&context.config.rootfs)
+            .map(|(_, initramfs)| initramfs)
     }
 }
 
@@ -725,6 +724,163 @@ impl GrubRescueStage {
         Ok(output)
     }
 }
+
+/// Selects one consistent kernel and initramfs pair.
+///
+/// Debian's primary root-level symlinks are authoritative when
+/// present. Without those links, require an unambiguous single
+/// pair. Never guess among multiple installed kernels.
+fn select_boot_pair(rootfs: &Path) -> io::Result<(PathBuf, PathBuf)> {
+    let boot = rootfs.join("boot");
+
+    if !fs::symlink_metadata(&boot)?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "boot must be a real directory",
+        ));
+    }
+
+    let kernel = default_boot_artifact(
+        rootfs,
+        "vmlinuz",
+        "vmlinuz-",
+    )?;
+
+    let initramfs = default_boot_artifact(
+        rootfs,
+        "initrd.img",
+        "initrd.img-",
+    )?;
+
+    let (kernel, initramfs) = match (kernel, initramfs) {
+        (Some(kernel), Some(initramfs)) => (kernel, initramfs),
+        (None, None) => (
+            find_kernel(&boot)?,
+            find_initramfs(&boot)?,
+        ),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "kernel and initramfs default links must both exist",
+            ));
+        }
+    };
+
+    let kernel_version = boot_artifact_version(
+        &kernel,
+        "vmlinuz-",
+    )?;
+
+    let initramfs_version = boot_artifact_version(
+        &initramfs,
+        "initrd.img-",
+    )?;
+
+    if kernel_version != initramfs_version {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "kernel and initramfs versions do not match",
+        ));
+    }
+
+    for artifact in [&kernel, &initramfs] {
+        if !fs::symlink_metadata(artifact)?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "selected boot artifact must be a regular file",
+            ));
+        }
+    }
+
+    Ok((kernel, initramfs))
+}
+
+/// Interprets Debian default symlinks inside the target rootfs,
+/// never relative to the development host's root directory.
+fn default_boot_artifact(
+    rootfs: &Path,
+    link_name: &str,
+    prefix: &str,
+) -> io::Result<Option<PathBuf>> {
+    let link = rootfs.join(link_name);
+
+    match fs::symlink_metadata(&link) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+        Ok(metadata) if !metadata.file_type().is_symlink() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "default boot artifact must be a symbolic link",
+            ));
+        }
+        Ok(_) => {}
+    }
+
+    let destination = fs::read_link(&link)?;
+
+    let destination = destination.to_str().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "default boot link is not valid UTF-8",
+        )
+    })?;
+
+    let filename = destination
+        .strip_prefix("boot/")
+        .or_else(|| destination.strip_prefix("/boot/"))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "default boot link must point directly into boot",
+            )
+        })?;
+
+    if filename.contains('/') || filename.contains('\\') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "nested or escaping boot link rejected",
+        ));
+    }
+
+    let artifact = rootfs.join("boot").join(filename);
+
+    boot_artifact_version(&artifact, prefix)?;
+
+    if !fs::symlink_metadata(&artifact)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "default boot artifact is not a regular file",
+        ));
+    }
+
+    Ok(Some(artifact))
+}
+
+fn boot_artifact_version<'a>(
+    artifact: &'a Path,
+    prefix: &str,
+) -> io::Result<&'a str> {
+    artifact
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix(prefix))
+        .filter(|version| {
+            !version.is_empty()
+                && version.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric()
+                        || b".+-_~".contains(&byte)
+                })
+        })
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid boot artifact version",
+            )
+        })
+}
+
 fn find_kernel(boot_directory: &Path) -> io::Result<PathBuf> {
     find_single_file(boot_directory, "vmlinuz-", "Linux kernel")
 }
@@ -1057,6 +1213,273 @@ mod tests {
         );
     }
 
+
+    fn boot_pair_fixture() -> (TestDirectory, PathBuf) {
+        let directory = TestDirectory::create();
+        let rootfs = directory.path().join("rootfs");
+
+        fs::create_dir_all(rootfs.join("boot")).unwrap();
+
+        (directory, rootfs)
+    }
+
+    fn boot_pair_create(rootfs: &Path, version: &str) {
+        fs::write(
+            rootfs.join("boot").join(format!("vmlinuz-{version}")),
+            b"kernel",
+        ).unwrap();
+
+        fs::write(
+            rootfs.join("boot").join(format!("initrd.img-{version}")),
+            b"initramfs",
+        ).unwrap();
+    }
+
+    fn boot_pair_links(
+        rootfs: &Path,
+        kernel: &str,
+        initramfs: &str,
+    ) {
+        std::os::unix::fs::symlink(
+            kernel,
+            rootfs.join("vmlinuz"),
+        ).unwrap();
+
+        std::os::unix::fs::symlink(
+            initramfs,
+            rootfs.join("initrd.img"),
+        ).unwrap();
+    }
+
+    #[test]
+    fn boot_pair_accepts_single_matching_pair_without_links() {
+        let (_directory, rootfs) = boot_pair_fixture();
+        boot_pair_create(&rootfs, "6.12.117+deb13-amd64");
+
+        let pair = super::select_boot_pair(&rootfs).unwrap();
+
+        assert_eq!(
+            pair.0,
+            rootfs.join("boot/vmlinuz-6.12.117+deb13-amd64"),
+        );
+
+        assert_eq!(
+            pair.1,
+            rootfs.join("boot/initrd.img-6.12.117+deb13-amd64"),
+        );
+    }
+
+    #[test]
+    fn boot_pair_selects_debian_security_kernel() {
+        let (_directory, rootfs) = boot_pair_fixture();
+
+        boot_pair_create(&rootfs, "6.12.117+deb13-amd64");
+        boot_pair_create(&rootfs, "6.12.118+deb13-amd64");
+
+        boot_pair_links(
+            &rootfs,
+            "boot/vmlinuz-6.12.118+deb13-amd64",
+            "boot/initrd.img-6.12.118+deb13-amd64",
+        );
+
+        let pair = super::select_boot_pair(&rootfs).unwrap();
+
+        assert_eq!(
+            pair.0,
+            rootfs.join("boot/vmlinuz-6.12.118+deb13-amd64"),
+        );
+
+        assert_eq!(
+            pair.1,
+            rootfs.join("boot/initrd.img-6.12.118+deb13-amd64"),
+        );
+
+        assert!(
+            rootfs.join("boot/vmlinuz-6.12.117+deb13-amd64").exists()
+        );
+    }
+
+    #[test]
+    fn boot_pair_honors_designated_older_kernel() {
+        let (_directory, rootfs) = boot_pair_fixture();
+
+        boot_pair_create(&rootfs, "6.12.117+deb13-amd64");
+        boot_pair_create(&rootfs, "6.12.118+deb13-amd64");
+
+        boot_pair_links(
+            &rootfs,
+            "boot/vmlinuz-6.12.117+deb13-amd64",
+            "boot/initrd.img-6.12.117+deb13-amd64",
+        );
+
+        let pair = super::select_boot_pair(&rootfs).unwrap();
+
+        assert_eq!(
+            pair.0,
+            rootfs.join("boot/vmlinuz-6.12.117+deb13-amd64"),
+        );
+    }
+
+    #[test]
+    fn boot_pair_interprets_absolute_links_inside_rootfs() {
+        let (_directory, rootfs) = boot_pair_fixture();
+
+        boot_pair_create(&rootfs, "6.12.118+deb13-amd64");
+
+        boot_pair_links(
+            &rootfs,
+            "/boot/vmlinuz-6.12.118+deb13-amd64",
+            "/boot/initrd.img-6.12.118+deb13-amd64",
+        );
+
+        let pair = super::select_boot_pair(&rootfs).unwrap();
+
+        assert_eq!(
+            pair.0,
+            rootfs.join("boot/vmlinuz-6.12.118+deb13-amd64"),
+        );
+    }
+
+    #[test]
+    fn boot_pair_rejects_multiple_pairs_without_defaults() {
+        let (_directory, rootfs) = boot_pair_fixture();
+
+        boot_pair_create(&rootfs, "6.12.117-amd64");
+        boot_pair_create(&rootfs, "6.12.118-amd64");
+
+        assert!(super::select_boot_pair(&rootfs).is_err());
+    }
+
+    #[test]
+    fn boot_pair_rejects_mismatched_default_versions() {
+        let (_directory, rootfs) = boot_pair_fixture();
+
+        boot_pair_create(&rootfs, "6.12.117-amd64");
+        boot_pair_create(&rootfs, "6.12.118-amd64");
+
+        boot_pair_links(
+            &rootfs,
+            "boot/vmlinuz-6.12.118-amd64",
+            "boot/initrd.img-6.12.117-amd64",
+        );
+
+        assert!(super::select_boot_pair(&rootfs).is_err());
+    }
+
+    #[test]
+    fn boot_pair_rejects_mismatched_single_artifacts() {
+        let (_directory, rootfs) = boot_pair_fixture();
+
+        fs::write(
+            rootfs.join("boot/vmlinuz-6.12.118-amd64"),
+            b"kernel",
+        ).unwrap();
+
+        fs::write(
+            rootfs.join("boot/initrd.img-6.12.117-amd64"),
+            b"initramfs",
+        ).unwrap();
+
+        assert!(super::select_boot_pair(&rootfs).is_err());
+    }
+
+    #[test]
+    fn boot_pair_rejects_incomplete_default_links() {
+        let (_directory, rootfs) = boot_pair_fixture();
+
+        boot_pair_create(&rootfs, "6.12.118-amd64");
+
+        std::os::unix::fs::symlink(
+            "boot/vmlinuz-6.12.118-amd64",
+            rootfs.join("vmlinuz"),
+        ).unwrap();
+
+        assert!(super::select_boot_pair(&rootfs).is_err());
+    }
+
+    #[test]
+    fn boot_pair_rejects_escaping_link() {
+        let (_directory, rootfs) = boot_pair_fixture();
+
+        boot_pair_create(&rootfs, "6.12.118-amd64");
+
+        boot_pair_links(
+            &rootfs,
+            "boot/../../vmlinuz-6.12.118-amd64",
+            "boot/initrd.img-6.12.118-amd64",
+        );
+
+        assert!(super::select_boot_pair(&rootfs).is_err());
+    }
+
+    #[test]
+    fn boot_pair_rejects_dangling_default() {
+        let (_directory, rootfs) = boot_pair_fixture();
+
+        boot_pair_create(&rootfs, "6.12.117-amd64");
+
+        boot_pair_links(
+            &rootfs,
+            "boot/vmlinuz-6.12.118-amd64",
+            "boot/initrd.img-6.12.118-amd64",
+        );
+
+        assert!(super::select_boot_pair(&rootfs).is_err());
+    }
+
+    #[test]
+    fn boot_pair_rejects_symlinked_selected_artifact() {
+        let (_directory, rootfs) = boot_pair_fixture();
+
+        boot_pair_create(&rootfs, "6.12.117-amd64");
+
+        std::os::unix::fs::symlink(
+            "vmlinuz-6.12.117-amd64",
+            rootfs.join("boot/vmlinuz-6.12.118-amd64"),
+        ).unwrap();
+
+        fs::write(
+            rootfs.join("boot/initrd.img-6.12.118-amd64"),
+            b"initramfs",
+        ).unwrap();
+
+        boot_pair_links(
+            &rootfs,
+            "boot/vmlinuz-6.12.118-amd64",
+            "boot/initrd.img-6.12.118-amd64",
+        );
+
+        assert!(super::select_boot_pair(&rootfs).is_err());
+    }
+
+    #[test]
+    fn boot_pair_rejects_nonregular_default_link() {
+        let (_directory, rootfs) = boot_pair_fixture();
+
+        boot_pair_create(&rootfs, "6.12.118-amd64");
+
+        fs::write(rootfs.join("vmlinuz"), b"not a link").unwrap();
+
+        assert!(super::select_boot_pair(&rootfs).is_err());
+    }
+
+    #[test]
+    fn boot_pair_rejects_symlinked_boot_directory() {
+        let (_directory, rootfs) = boot_pair_fixture();
+
+        fs::rename(
+            rootfs.join("boot"),
+            rootfs.join("other-boot"),
+        ).unwrap();
+
+        std::os::unix::fs::symlink(
+            "other-boot",
+            rootfs.join("boot"),
+        ).unwrap();
+
+        assert!(super::select_boot_pair(&rootfs).is_err());
+    }
+
     #[test]
     fn finds_single_kernel() {
         let boot_directory = TestDirectory::create();
@@ -1079,6 +1502,8 @@ mod tests {
 
         let expected = boot.join("vmlinuz-6.12.0-amd64");
         File::create(&expected).expect("kernel file should be created");
+        File::create(boot.join("initrd.img-6.12.0-amd64"))
+            .expect("matching initramfs should be created");
 
         let context = IsoContext {
             config: IsoConfig {
@@ -1102,6 +1527,8 @@ mod tests {
 
         let expected = boot.join("initrd.img-6.12.0-amd64");
         File::create(&expected).expect("initramfs file should be created");
+        File::create(boot.join("vmlinuz-6.12.0-amd64"))
+            .expect("matching kernel should be created");
 
         let context = IsoContext {
             config: IsoConfig {
