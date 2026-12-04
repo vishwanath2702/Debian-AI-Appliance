@@ -20,7 +20,6 @@ docker_validate() {
 docker_install() {
     local payload_root="${DAIA_PAYLOAD_ROOT:-/opt/daia/payload}"
     local docker_package_directory="${payload_root}/packages/docker"
-    local -a docker_packages
 
     docker_validate || return 1
 
@@ -29,18 +28,17 @@ docker_install() {
         return 1
     fi
 
-    docker_packages=("${docker_package_directory}"/*.deb)
+    if ! command -v unshare >/dev/null 2>&1; then
+        echo "Required command is unavailable: unshare" >&2
+        return 1
+    fi
 
-    /usr/bin/python3 -B "/opt/daia/lib/docker-offline-verify.py" \
-        "/" "$docker_package_directory" || return 1
-
-    if ! apt-get \
-        --yes \
-        --no-install-recommends \
-        --no-download \
-        --no-remove \
-        install \
-        "${docker_packages[@]}"
+    # Permit local archive acquisition, but never remote
+    # repository access during the package transaction.
+    if ! /usr/bin/unshare --net -- \
+        /usr/bin/python3 -I -B \
+        "/opt/daia/lib/docker-offline-verify.py" \
+        --install "$docker_package_directory"
     then
         echo "Failed to install offline Docker packages" >&2
         return 1

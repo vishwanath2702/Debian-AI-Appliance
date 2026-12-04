@@ -21,6 +21,7 @@ build/*
 !build/ollama-release.json
 !/build/fetch-docker-packages.sh
 !/build/docker-target-acquire.py
+!/build/docker-offline-install-regression.py
 !/build/fetch-ollama.sh
 !/build/prepare-package-state.sh
 

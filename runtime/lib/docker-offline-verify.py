@@ -1,7 +1,9 @@
 #!/usr/bin/python3
-"""Verify Docker dependency closure without repositories or installation."""
+"""Verify and install bundled Docker packages without remote repositories."""
 
 import os
+import pwd
+import socket
 import re
 import sys
 import stat
@@ -42,7 +44,27 @@ def execute(args, env):
     )
 
 
-def verify(root, cache):
+def verify(root, cache, install=False):
+    if install:
+        require(
+            os.geteuid() == 0 and root == Path("/"),
+            "Installation requires root and live root",
+        )
+        require(
+            {name for _, name in socket.if_nameindex()}
+            == {"lo"},
+            "Installation requires isolated network",
+        )
+
+        for directory in (cache, *cache.parents):
+            info = directory.lstat()
+            require(
+                stat.S_ISDIR(info.st_mode)
+                and info.st_uid == 0
+                and not info.st_mode & 0o7022,
+                f"Untrusted install directory: {directory}",
+            )
+
     require(root.is_absolute(), "Root must be absolute")
     require(cache.is_absolute(), "Cache must be absolute")
 
@@ -91,10 +113,14 @@ def verify(root, cache):
     require(archives, "Empty Docker archive collection")
 
     with tempfile.TemporaryDirectory(
-        prefix="loom-docker-verify-"
+        prefix="loom-docker-verify-", dir="/tmp"
     ) as directory:
 
         sandbox = Path(directory)
+
+        # APT's unprivileged acquisition user must be
+        # able to traverse the temporary directory.
+        sandbox.chmod(0o755)
 
         for name in (
             "lists/partial",
@@ -108,6 +134,18 @@ def verify(root, cache):
             "logs",
         ):
             (sandbox / name).mkdir(parents=True)
+            (sandbox / name).chmod(0o755)
+
+        if os.geteuid() == 0:
+            account = pwd.getpwnam("_apt")
+
+            for name in ("lists/partial", "archives/partial"):
+                partial = sandbox / name
+                os.chown(
+                    partial, account.pw_uid, account.pw_gid
+                )
+                partial.chmod(0o700)
+
 
         for name in (
             "sources.list",
@@ -130,6 +168,7 @@ Dir::Etc::sourcelist "{sandbox}/sources.list";
 Dir::Etc::sourceparts "{sandbox}/sources.list.d";
 Dir::Etc::preferences "{sandbox}/preferences";
 Dir::Etc::preferencesparts "{sandbox}/preferences.d";
+Dir::Etc::trusted "{sandbox}/absent-trusted.gpg";
 Dir::Etc::trustedparts "{sandbox}/trusted.gpg.d";
 Dir::Etc::netrc "{sandbox}/auth.conf";
 Dir::Etc::netrcparts "{sandbox}/auth.conf.d";
@@ -146,9 +185,9 @@ APT::Architecture "{architecture}";
 APT::Architectures {{ "{architecture}"; }};
 APT::Install-Recommends "false";
 APT::Install-Suggests "false";
-APT::Get::Simulate "true";
-APT::Get::Download "false";
-Debug::NoLocking "true";
+APT::Get::AllowUnauthenticated "false";
+APT::Get::Allow-Downgrades "false";
+APT::Get::Download "true";
 Acquire::Retries "0";
 """, encoding="utf-8")
 
@@ -167,6 +206,7 @@ Acquire::Retries "0";
 
             destination = sandbox / "packages" / archive.name
             shutil.copyfile(archive, destination)
+            destination.chmod(0o644)
 
             after = regular(archive)
 
@@ -204,6 +244,19 @@ Acquire::Retries "0";
                 )
 
                 fields[field] = result.stdout.strip()
+
+            contents = execute(
+                [
+                    "/usr/bin/dpkg-deb", "--contents",
+                    str(destination),
+                ],
+                env,
+            )
+
+            require(
+                contents.returncode == 0,
+                f"Invalid Debian archive data: {archive}",
+            )
 
             require(
                 fields["Architecture"] in (
@@ -258,7 +311,108 @@ Acquire::Retries "0";
             "Package status changed during verification",
         )
 
-        print("OFFLINE_DOCKER_CLOSURE=PASS", flush=True)
+        # A successful simulation alone does not establish
+        # that APT can acquire the selected local archives.
+        result = execute(
+            [
+                "/usr/bin/apt-get",
+                "--yes",
+                "--download-only",
+                "--no-install-recommends",
+                "--no-remove",
+                "install",
+                *local_archives,
+            ],
+            env,
+        )
+
+        print(result.stdout, flush=True)
+
+        require(
+            result.returncode == 0,
+            "Offline Docker acquisition failed",
+        )
+
+        require(
+            "unsandboxed as root" not in result.stdout,
+            "APT acquisition sandbox fallback",
+        )
+
+        require(
+            status.read_bytes() == data,
+            "Package status changed during acquisition",
+        )
+
+        print(
+            "OFFLINE_DOCKER_ACQUISITION=PASS",
+            flush=True,
+        )
+
+        print(
+            "OFFLINE_DOCKER_CLOSURE=PASS",
+            flush=True,
+        )
+
+        if install:
+            # Use the same verified archive snapshots and
+            # empty repository configuration. Only the
+            # actual package state and logs are switched
+            # to the installed appliance.
+            require(
+                status.read_bytes() == data,
+                "Package status changed before installation",
+            )
+
+            env["HOME"] = "/root"
+            env["DEBIAN_FRONTEND"] = "noninteractive"
+
+            print(
+                "OFFLINE_DOCKER_INSTALL=STARTING",
+                flush=True,
+            )
+
+            subprocess.run(
+                [
+                    "/usr/bin/apt-get",
+                    "--yes",
+                    "--no-install-recommends",
+                    "--no-remove",
+                    "-o",
+                    "Dir::State::status=/var/lib/dpkg/status",
+                    "-o",
+                    "Dir::State::extended_states=/var/lib/apt/extended_states",
+                    "-o",
+                    "Dir::Log=/var/log/apt",
+                    "install",
+                    *local_archives,
+                ],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                check=True,
+            )
+
+            for package in sorted(packages):
+                result = execute(
+                    [
+                        "/usr/bin/dpkg-query",
+                        "-W",
+                        "-f=${Status}",
+                        package,
+                    ],
+                    env,
+                )
+
+                require(
+                    result.returncode == 0
+                    and result.stdout.strip()
+                        == "install ok installed",
+                    f"Package installation not verified: {package}",
+                )
+
+            print(
+                "OFFLINE_DOCKER_INSTALL=PASS",
+                flush=True,
+            )
 
 
 
@@ -310,6 +464,14 @@ def verify_build_payload(root, payload):
 
 def main():
     try:
+        if len(sys.argv) == 3 and sys.argv[1] == "--install":
+            verify(
+                Path("/"),
+                Path(sys.argv[2]),
+                install=True,
+            )
+            return 0
+
         if (len(sys.argv) == 4
                 and sys.argv[1] == "--build-payload"):
             verify_build_payload(
@@ -319,7 +481,9 @@ def main():
 
         require(
             len(sys.argv) == 3,
-            "Usage: docker-offline-verify.py ROOTFS CACHE",
+            "Usage: docker-offline-verify.py ROOTFS CACHE "
+            "| --install CACHE "
+            "| --build-payload ROOTFS PAYLOAD",
         )
 
         verify(Path(sys.argv[1]), Path(sys.argv[2]))

@@ -120,8 +120,10 @@ class DockerOfflineTests(unittest.TestCase):
             self.original_status,
         )
 
+        return result.stdout
+
     def invoke(self, expected, marker):
-        self.execute(
+        return self.execute(
             [self.root, self.cache],
             expected, marker,
         )
@@ -129,6 +131,46 @@ class DockerOfflineTests(unittest.TestCase):
     def test_complete_dependency_closure(self):
         self.complete()
         self.invoke(0, "OFFLINE_DOCKER_CLOSURE=PASS")
+
+    def test_complete_local_archive_acquisition(self):
+        self.complete()
+
+        output = self.invoke(
+            0, "OFFLINE_DOCKER_ACQUISITION=PASS"
+        )
+
+        acquisitions = [
+            line for line in output.splitlines()
+            if line.startswith("Get:")
+        ]
+
+        self.assertEqual(
+            len(acquisitions), 3, output
+        )
+
+        self.assertNotIn(
+            "unsandboxed as root", output
+        )
+
+        for line in acquisitions:
+            self.assertNotIn("http://", line)
+            self.assertNotIn("https://", line)
+
+    def test_runtime_installation_contract(self):
+        module = (
+            ROOT / "runtime/modules/docker.sh"
+        ).read_text()
+
+        self.assertIn(
+            "/usr/bin/unshare --net --", module
+        )
+
+        self.assertIn(
+            '--install "$docker_package_directory"',
+            module,
+        )
+
+        self.assertNotIn("--no-download", module)
 
     def test_empty_cache(self):
         self.invoke(1, "Empty Docker archive collection")
