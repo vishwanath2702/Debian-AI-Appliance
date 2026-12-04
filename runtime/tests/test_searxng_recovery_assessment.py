@@ -51,6 +51,59 @@ class FakeRegistration:
         return identity
 
 
+
+VOLUME_DESTINATIONS = ("/etc/searxng", "/var/cache/searxng")
+VOLUME_NAMES = ("1" * 64, "2" * 64)
+
+
+def volume_mounts():
+    return [
+        {
+            "Type": "volume",
+            "Name": name,
+            "Driver": "local",
+            "Destination": destination,
+            "Source": "/var/lib/docker/volumes/" + name + "/_data",
+            "RW": True,
+            "Mode": "",
+            "Propagation": "",
+        }
+        for name, destination in zip(
+            VOLUME_NAMES, VOLUME_DESTINATIONS
+        )
+    ]
+
+
+def volume_metadata(name):
+    assert name in VOLUME_NAMES
+
+    return {
+        "Name": name,
+        "Driver": "local",
+        "Scope": "local",
+        "Mountpoint": "/var/lib/docker/volumes/" + name + "/_data",
+        "Options": None,
+        "Labels": {"com.docker.volume.anonymous": ""},
+    }
+
+
+def created_attachment():
+    return {
+        "NetworkID": "",
+        "EndpointID": "",
+        "IPAddress": "",
+        "GlobalIPv6Address": "",
+        "Gateway": "",
+        "IPv6Gateway": "",
+        "MacAddress": "",
+        "IPPrefixLen": 0,
+        "GlobalIPv6PrefixLen": 0,
+        "IPAMConfig": None,
+        "Links": None,
+        "DriverOpts": {},
+    }
+
+
 def container(attachments=None):
     if attachments is None:
         attachments = {
@@ -63,6 +116,7 @@ def container(attachments=None):
         "Image": assessor.IMAGE,
         "Config": {
             "Env": ["SEARXNG_SETTINGS_PATH=/run/daia-searxng-settings.yml"],
+            "Volumes": {path: {} for path in VOLUME_DESTINATIONS},
             "Labels": {
                 "org.daia.component": "searxng",
                 "org.daia.managed": "true",
@@ -77,7 +131,7 @@ def container(attachments=None):
             "Mounts": [{"Type": "bind", "Source": "/var/lib/daia/searxng-settings/settings.yml", "Target": "/run/daia-searxng-settings.yml", "ReadOnly": True}],
             "RestartPolicy": {"Name": "no"},
         },
-        "Mounts": [{"Type": "bind", "Source": "/var/lib/daia/searxng-settings/settings.yml", "Destination": "/run/daia-searxng-settings.yml", "RW": False, "Propagation": "rprivate"}],
+        "Mounts": [{"Type": "bind", "Source": "/var/lib/daia/searxng-settings/settings.yml", "Destination": "/run/daia-searxng-settings.yml", "RW": False, "Propagation": "rprivate"}] + volume_mounts(),
         "State": {
             "Running": False,
             "Paused": False,
@@ -94,6 +148,7 @@ def internal_network():
         "Name": assessor.INTERNAL,
         "Driver": "bridge",
         "Internal": True,
+        "Containers": {},
         "Labels": {
             "org.daia.component": "rag",
             "org.daia.managed": "true",
@@ -111,6 +166,8 @@ class RecoveryAssessmentTests(TestCase):
         value=None,
         network=None,
         fail=None,
+        volume_change=None,
+        owner=None,
     ):
         calls = []
 
@@ -122,6 +179,14 @@ class RecoveryAssessmentTests(TestCase):
 
             if args == ("info",):
                 return ""
+
+            if args[:2] == ("volume", "inspect"):
+                metadata = volume_metadata(args[2])
+                metadata.update(volume_change or {})
+                return json.dumps([metadata])
+
+            if args[:2] == ("container", "ls") and "--filter" in args:
+                return json.dumps(ID if owner is None else owner)
 
             if args[:2] == ("container", "ls"):
                 return assessor.NAME + "\n" if present else ""
@@ -226,7 +291,7 @@ class RecoveryAssessmentTests(TestCase):
     def test_no_mutation_calls(self):
         _, calls = self.execute()
         for call in calls:
-            self.assertIn(call[0], ("info", "container", "network"))
+            self.assertIn(call[0], ("info", "container", "network", "volume"))
             self.assertNotIn(
                 call[1] if len(call) > 1 else "",
                 ("create", "start", "stop", "rm", "connect"),
@@ -292,6 +357,9 @@ class RecoveryAssessmentTests(TestCase):
 
         with (
             mock.patch.object(
+                assessor, "volume_is_private", return_value=True
+            ),
+            mock.patch.object(
                 assessor, "inspect_container", return_value=second
             ),
             mock.patch.object(
@@ -308,6 +376,9 @@ class RecoveryAssessmentTests(TestCase):
         second["Id"] = "c" * 64
 
         with (
+            mock.patch.object(
+                assessor, "volume_is_private", return_value=True
+            ),
             mock.patch.object(
                 assessor, "inspect_container", return_value=second
             ),
@@ -335,3 +406,59 @@ class RecoveryAssessmentTests(TestCase):
             "daia-searxng-assess-recovery",
             recovery,
         )
+
+
+    def test_physical_created_network_metadata(self):
+        value = container({
+            assessor.INTERNAL: created_attachment()
+        })
+
+        result, _ = self.execute(value=value)
+
+        self.assertEqual(result, "UNREGISTERED_STOPPED")
+
+    def test_unregistered_extra_volume_rejected(self):
+        value = container()
+        value["Mounts"].append(
+            dict(value["Mounts"][1], Destination="/unexpected")
+        )
+
+        with self.assertRaises(assessor.Untrusted):
+            self.execute(value=value)
+
+    def test_unregistered_custom_volume_options_rejected(self):
+        with self.assertRaises(assessor.Untrusted):
+            self.execute(volume_change={
+                "Options": {"type": "none", "device": "/", "o": "bind"}
+            })
+
+    def test_unregistered_shared_volume_rejected(self):
+        with self.assertRaises(assessor.Untrusted):
+            self.execute(owner="d" * 64)
+
+    def test_unregistered_wrong_network_identity_rejected(self):
+        value = container({
+            assessor.INTERNAL: dict(
+                created_attachment(), NetworkID="d" * 64
+            )
+        })
+
+        with self.assertRaises(assessor.Untrusted):
+            self.execute(value=value)
+
+    def test_unregistered_active_endpoint_rejected(self):
+        value = container({
+            assessor.INTERNAL: dict(
+                created_attachment(), EndpointID="d" * 64
+            )
+        })
+
+        with self.assertRaises(assessor.Untrusted):
+            self.execute(value=value)
+
+    def test_unregistered_writable_settings_rejected(self):
+        value = container()
+        value["Mounts"][0]["RW"] = True
+
+        with self.assertRaises(assessor.Untrusted):
+            self.execute(value=value)

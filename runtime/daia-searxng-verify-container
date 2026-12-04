@@ -68,18 +68,95 @@ def network(name, internal, component):
 
 
 
+
+def volume_is_private(mount, identity):
+    """Verify one image-created, exclusively referenced local volume."""
+    name = mount.get("Name")
+
+    if (
+        not isinstance(name, str)
+        or re.fullmatch(r"[0-9a-f]{64}", name) is None
+        or not isinstance(identity, str)
+        or re.fullmatch(r"[0-9a-f]{64}", identity) is None
+    ):
+        return False
+
+    source = "/var/lib/docker/volumes/" + name + "/_data"
+
+    if (
+        mount.get("Type") != "volume"
+        or mount.get("Driver") != "local"
+        or mount.get("Source") != source
+        or mount.get("RW") is not True
+        or mount.get("Propagation") != ""
+        or mount.get("Mode") != ""
+    ):
+        return False
+
+    result = inspect("volume", "inspect", name)
+
+    if (
+        not isinstance(result, list)
+        or len(result) != 1
+        or not isinstance(result[0], dict)
+    ):
+        return False
+
+    volume = result[0]
+
+    if (
+        volume.get("Name") != name
+        or volume.get("Driver") != "local"
+        or volume.get("Scope") != "local"
+        or volume.get("Mountpoint") != source
+        or "Options" not in volume
+        or volume["Options"] not in (None, {})
+        or "Labels" not in volume
+        or volume["Labels"] not in (
+            None,
+            {},
+            {"com.docker.volume.anonymous": ""},
+        )
+    ):
+        return False
+
+    # Include stopped containers. The query must identify
+    # exactly this immutable container and no other owner.
+    owners = inspect(
+        "container", "ls", "-a", "--no-trunc",
+        "--filter", "volume=" + name,
+        "--format", "{{json .ID}}",
+    )
+
+    return owners == identity
+
+
+
 def settings_mounts_valid(container):
-    """Permit one fixed read-only settings bind, nothing else."""
+    """Allow one fixed bind and exactly two pinned-image volumes."""
     source = "/var/lib/daia/searxng-settings/settings.yml"
     target = "/run/daia-searxng-settings.yml"
 
-    host = container.get("HostConfig") or {}
-    config = container.get("Config") or {}
+    declared = {
+        "/etc/searxng": {},
+        "/var/cache/searxng": {},
+    }
 
-    if host.get("Binds"):
+    host = container.get("HostConfig")
+    config = container.get("Config")
+
+    if not isinstance(host, dict) or not isinstance(config, dict):
         return False
 
-    env = config.get("Env") or []
+    if any(host.get(key) for key in (
+        "Binds", "Tmpfs", "VolumesFrom"
+    )):
+        return False
+
+    if config.get("Volumes") != declared:
+        return False
+
+    env = config.get("Env")
 
     if not isinstance(env, list) or not all(
         isinstance(value, str) for value in env
@@ -91,43 +168,58 @@ def settings_mounts_valid(container):
         if value.startswith("SEARXNG_SETTINGS_PATH=")
     ]
 
-    if settings_env != [
-        "SEARXNG_SETTINGS_PATH=" + target
-    ]:
+    if settings_env != ["SEARXNG_SETTINGS_PATH=" + target]:
         return False
 
-    requested = host.get("Mounts") or []
-    actual = container.get("Mounts") or []
+    requested = host.get("Mounts")
+    actual = container.get("Mounts")
 
     if (
         not isinstance(requested, list)
         or not isinstance(actual, list)
         or len(requested) != 1
-        or len(actual) != 1
+        or len(actual) != 3
+        or not all(isinstance(value, dict) for value in actual)
     ):
         return False
 
-    item = requested[0]
-    mounted = actual[0]
+    destinations = [
+        value.get("Destination") for value in actual
+    ]
 
-    if not isinstance(item, dict) or not isinstance(mounted, dict):
+    if (
+        not all(isinstance(value, str) for value in destinations)
+        or set(destinations) != {target, *declared}
+    ):
+        return False
+
+    by_destination = {
+        value["Destination"]: value for value in actual
+    }
+
+    item = requested[0]
+    mounted = by_destination[target]
+
+    if not isinstance(item, dict):
         return False
 
     if not set(item) <= {
-        "Type", "Source", "Target", "ReadOnly",
-        "BindOptions",
+        "Type", "Source", "Target", "ReadOnly", "BindOptions"
     }:
         return False
 
-    options = item.get("BindOptions") or {}
+    options = item.get("BindOptions")
 
-    if not isinstance(options, dict):
+    if options is None:
+        options = {}
+
+    if (
+        not isinstance(options, dict)
+        or not set(options) <= {"Propagation"}
+    ):
         return False
 
-    if not set(options) <= {"Propagation"}:
-        return False
-
-    return (
+    if not (
         item.get("Type") == "bind"
         and item.get("Source") == source
         and item.get("Target") == target
@@ -138,7 +230,80 @@ def settings_mounts_valid(container):
         and mounted.get("Destination") == target
         and mounted.get("RW") is False
         and mounted.get("Propagation") == "rprivate"
+        and not mounted.get("Name")
+        and not mounted.get("Driver")
+    ):
+        return False
+
+    volumes = [by_destination[path] for path in sorted(declared)]
+    names = [volume.get("Name") for volume in volumes]
+
+    if (
+        not all(isinstance(name, str) for name in names)
+        or len(set(names)) != 2
+    ):
+        return False
+
+    return all(
+        volume_is_private(volume, container.get("Id"))
+        for volume in volumes
     )
+
+
+
+def network_attachment_valid(attachment, network, state, identity):
+    """Permit deferred endpoint metadata only before first start."""
+    if (
+        not isinstance(attachment, dict)
+        or not isinstance(network, dict)
+        or not isinstance(state, dict)
+        or not isinstance(network.get("Containers"), dict)
+    ):
+        return False
+
+    actual = attachment.get("NetworkID")
+    expected = network.get("Id")
+
+    if (
+        not isinstance(expected, str)
+        or re.fullmatch(r"[0-9a-f]{64}", expected) is None
+    ):
+        return False
+
+    if actual == expected:
+        return True
+
+    if actual != "":
+        return False
+
+    if not (
+        state.get("Status") == "created"
+        and state.get("Running") is False
+        and state.get("Paused") is False
+        and state.get("Restarting") is False
+        and identity not in network["Containers"]
+        and attachment.get("EndpointID") == ""
+    ):
+        return False
+
+    # An empty network ID must not conceal an initialized
+    # or inconsistent endpoint.
+    for key in (
+        "IPAddress", "GlobalIPv6Address", "Gateway",
+        "IPv6Gateway", "MacAddress",
+    ):
+        if attachment.get(key, "") != "":
+            return False
+
+    for key in ("IPPrefixLen", "GlobalIPv6PrefixLen"):
+        if attachment.get(key, 0) != 0:
+            return False
+
+    for key in ("IPAMConfig", "Links", "DriverOpts"):
+        if attachment.get(key):
+            return False
+
+    return True
 
 
 def verify_settings_file():
@@ -277,8 +442,9 @@ def verify(expected_id):
         attachment = attachments[name]
 
         require(
-            isinstance(attachment, dict)
-            and attachment.get("NetworkID") == value["Id"],
+            network_attachment_valid(
+                attachment, value, state, expected_id
+            ),
             "Network identity mismatch",
         )
 
