@@ -193,6 +193,21 @@ case "$searxng_enabled_status" in
         esac
 
         searxng_wait_ready "$searxng_id" 60 || exit 1
+
+        # Do not report successful recovery until the complete
+        # four-peer network and nested WebUI authorization path
+        # succeed with SearXNG actually running.
+        if ! /usr/libexec/daia-rag-verify-network runtime \
+            "$pg_id" "$webui_id" "$tika_id" "$searxng_id"; then
+            exit 1
+        fi
+
+        verified_webui="$(
+            /usr/libexec/daia-openwebui-register-container \
+                --verify-running "$webui_id" --tika-id "$tika_id"
+        )" || exit 1
+
+        [[ "$verified_webui" == "$webui_id" ]] || exit 1
         ;;
     *) echo "Untrusted SearXNG feature configuration" >&2; exit 1 ;;
 esac

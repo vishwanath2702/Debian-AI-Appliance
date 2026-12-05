@@ -43,6 +43,128 @@ if ! attached_ids="$(docker network inspect \
     exit 1
 fi
 
+
+# Authorize only the additional SearXNG runtime peer.
+# This resolver never invokes the combined RAG authorizer.
+# Initial provisioning and explicit membership contracts remain
+# separate from registered runtime peer authorization.
+verify_runtime_searxng_peer() {
+    /usr/bin/python3 -I -B - "$1" <<'PY_SEARXNG_PEER'
+import os
+import re
+import runpy
+import stat
+import subprocess
+import sys
+
+
+def require(condition):
+    if not condition:
+        raise PermissionError("Untrusted SearXNG runtime peer")
+
+
+def trusted_directory(path):
+    info = os.lstat(path)
+    require(
+        stat.S_ISDIR(info.st_mode)
+        and info.st_uid == 0
+        and not info.st_mode & 0o022
+    )
+
+
+def trusted_file(path, mode=None):
+    info = os.lstat(path)
+    require(
+        stat.S_ISREG(info.st_mode)
+        and info.st_uid == 0
+        and info.st_gid == 0
+        and info.st_nlink == 1
+        and not info.st_mode & 0o7022
+        and (
+            mode is None
+            or stat.S_IMODE(info.st_mode) == mode
+        )
+    )
+    return info
+
+
+def authorize():
+    require(os.geteuid() == 0)
+    require(len(sys.argv) == 2)
+
+    candidate = sys.argv[1]
+    require(re.fullmatch(r"[0-9a-f]{64}", candidate))
+
+    # Never extend initial provisioning membership.
+    for directory in (
+        "/", "/var", "/var/lib", "/var/lib/daia",
+        "/opt", "/opt/daia",
+        "/usr", "/usr/libexec",
+    ):
+        trusted_directory(directory)
+
+    marker = trusted_file(
+        "/var/lib/daia/firstboot-complete"
+    )
+    require(marker.st_size == 0)
+
+    config = "/opt/daia/searxng_config.py"
+    trusted_file(config, 0o644)
+
+    namespace = runpy.run_path(config)
+    require(namespace["enabled"]() is True)
+
+    helper = "/usr/libexec/daia-searxng-verify-registration"
+    trusted_file(helper, 0o755)
+
+    # Independently verify immutable registration, pinned image,
+    # mounts, settings and both network attachments.
+    verified = subprocess.run(
+        [
+            "/usr/bin/python3", "-I", "-B",
+            helper, "--resolve-registered",
+        ],
+        capture_output=True,
+        check=False,
+        timeout=12,
+    )
+
+    require(
+        verified.returncode == 0
+        and verified.stdout == candidate.encode("ascii") + b"\n"
+    )
+
+    state = subprocess.run(
+        [
+            "/usr/bin/docker", "container", "inspect",
+            "--format",
+            "{{.State.Running}}|{{.State.Paused}}|"
+            "{{.State.Restarting}}|{{.State.Status}}",
+            candidate,
+        ],
+        capture_output=True,
+        check=False,
+        timeout=3,
+    )
+
+    require(
+        state.returncode == 0
+        and state.stdout == b"true|false|false|running\n"
+    )
+
+
+try:
+    authorize()
+except Exception:
+    print(
+        "SearXNG runtime peer authorization refused",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+PY_SEARXNG_PEER
+}
+
+
 mode="${1:-provision}"
 
 case "$mode" in
@@ -229,6 +351,50 @@ case "$mode" in
 
         expected_searxng_id="${5:-}"
 
+        # Legacy runtime callers supply the required PostgreSQL,
+        # WebUI and Tika identities. The only additional identity
+        # permitted here is the independently registered,
+        # enabled and running SearXNG peer after firstboot.
+        #
+        # Never discover or adopt other container identities.
+        inferred_searxng=0
+
+        if [[ -z "$expected_searxng_id" ]]; then
+            extra_ids=()
+
+            while IFS= read -r attached_id; do
+                [[ -z "$attached_id" ]] && continue
+
+                if [[ "$attached_id" == "$expected_container_id" ]] ||
+                   [[ -n "$expected_webui_id" &&
+                      "$attached_id" == "$expected_webui_id" ]] ||
+                   [[ -n "$expected_tika_id" &&
+                      "$attached_id" == "$expected_tika_id" ]]; then
+                    continue
+                fi
+
+                extra_ids+=("$attached_id")
+            done <<< "$attached_ids"
+
+            if (( ${#extra_ids[@]} > 0 )); then
+                if (( ${#extra_ids[@]} != 1 )); then
+                    echo "Unauthorized RAG network member" >&2
+                    exit 1
+                fi
+
+                candidate="${extra_ids[0]}"
+
+                if [[ ! "$candidate" =~ ^[0-9a-f]{64}$ ]] ||
+                   ! verify_runtime_searxng_peer "$candidate"; then
+                    echo "Unauthorized RAG network member" >&2
+                    exit 1
+                fi
+
+                expected_searxng_id="$candidate"
+                inferred_searxng=1
+            fi
+        fi
+
         if [[ -n "$expected_searxng_id" ]]; then
             if [[ ! "$expected_searxng_id" =~ ^[0-9a-f]{64}$ ]] ||
                [[ "$expected_searxng_id" == "$expected_container_id" ]] ||
@@ -313,6 +479,25 @@ case "$mode" in
            [[ "$seen_searxng" -ne 1 ]]; then
             echo "Registered SearXNG network member missing" >&2
             exit 1
+        fi
+
+        # Refuse membership or network replacement during the
+        # additional registered-peer authorization.
+        if [[ "$inferred_searxng" == 1 ]]; then
+            if ! final_network_id="$(docker network inspect \
+                --format '{{.Id}}' "$network_name")" ||
+               [[ "$final_network_id" != "$network_id" ]]; then
+                echo "RAG network identity changed" >&2
+                exit 1
+            fi
+
+            if ! final_attached_ids="$(docker network inspect \
+                --format '{{range $id, $_ := .Containers}}{{println $id}}{{end}}' \
+                "$network_name")" ||
+               [[ "$final_attached_ids" != "$attached_ids" ]]; then
+                echo "RAG network membership changed" >&2
+                exit 1
+            fi
         fi
         ;;
     *)

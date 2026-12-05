@@ -33,6 +33,19 @@ class RecoveryExecutionTests(unittest.TestCase):
         assert section.count(helper) == 1
         section = section.replace(helper, "verify_registration", 1)
 
+        for helper, mock in (
+            (
+                "/usr/libexec/daia-rag-verify-network",
+                "verify_complete_network",
+            ),
+            (
+                "/usr/libexec/daia-openwebui-register-container",
+                "verify_webui_runtime",
+            ),
+        ):
+            assert section.count(helper) == 1
+            section = section.replace(helper, mock, 1)
+
         cls.section = section
 
     def execute(self, feature="enabled", state="stopped",
@@ -42,6 +55,32 @@ class RecoveryExecutionTests(unittest.TestCase):
         harness = r"""
 set -euo pipefail
 MODULE_ROOT=/mock/modules
+
+pg_id="$(printf 'b%.0s' {1..64})"
+webui_id="$(printf 'c%.0s' {1..64})"
+tika_id="$(printf 'd%.0s' {1..64})"
+
+verify_complete_network() {
+    [[ "$*" == "runtime $pg_id $webui_id $tika_id $IDENTITY" ]] ||
+        return 90
+    echo "EVENT:complete-network"
+    [[ "$FAILURE" != complete-network ]]
+}
+
+verify_webui_runtime() {
+    [[ "$*" == "--verify-running $webui_id --tika-id $tika_id" ]] ||
+        return 91
+
+    echo "EVENT:webui-runtime" >&2
+
+    [[ "$FAILURE" != webui-runtime ]] || return 1
+
+    if [[ "$FAILURE" == webui-identity ]]; then
+        echo "$pg_id"
+    else
+        echo "$webui_id"
+    fi
+}
 
 python3() {
     # Consume the actual production heredoc without running Python.
@@ -159,6 +198,49 @@ searxng_wait_ready() {
     def test_readiness_failure_fails(self):
         result = self.execute(failure="ready")
         self.assertNotEqual(result.returncode, 0)
+
+
+    def test_complete_authorization_after_readiness(self):
+        result = self.execute()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(
+            result.stdout.index("EVENT:ready:"),
+            result.stdout.index("EVENT:complete-network"),
+        )
+        self.assertIn("EVENT:webui-runtime", result.stderr)
+
+    def test_complete_network_failure_blocks_recovery(self):
+        result = self.execute(failure="complete-network")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("EVENT:webui-runtime", result.stderr)
+        self.assertNotIn(
+            "DAIA registered RAG containers recovered",
+            result.stdout,
+        )
+
+    def test_nested_webui_failure_blocks_recovery(self):
+        result = self.execute(failure="webui-runtime")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("EVENT:complete-network", result.stdout)
+        self.assertNotIn(
+            "DAIA registered RAG containers recovered",
+            result.stdout,
+        )
+
+    def test_nested_webui_identity_mismatch_blocks_recovery(self):
+        result = self.execute(failure="webui-identity")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(
+            "DAIA registered RAG containers recovered",
+            result.stdout,
+        )
+
+    def test_warm_recovery_checks_complete_authorization(self):
+        result = self.execute(state="running")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("EVENT:complete-network", result.stdout)
+        self.assertIn("EVENT:webui-runtime", result.stderr)
+        self.assertNotIn("EVENT:start:", result.stdout)
 
 
 if __name__ == "__main__":
