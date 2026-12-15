@@ -491,7 +491,7 @@ if [[ "${DAIA_OPEN_WEBUI_DOCKER_IMAGE_ID:-}" != "sha256:ac84352b677ab62ebcd82b0c
     return 1 2>/dev/null || exit 1
 fi
 
-if [[ "${DAIA_OPEN_WEBUI_ARCHIVE_SHA256:-}" != "166668d048e6e0f1d1a275e3c78bcf39bd6e61339713093eb7ade25f8a5bc286" ]]; then
+if [[ "${DAIA_OPEN_WEBUI_ARCHIVE_SHA256:-}" != "223f152d7ffc929f5c15d7164f141e9a5d75472a950015fc38cfd9391de978da" ]]; then
     config_log_error "Unexpected Open WebUI archive SHA-256"
     return 1 2>/dev/null || exit 1
 fi
@@ -501,7 +501,7 @@ if [[ "${DAIA_TIKA_DOCKER_IMAGE_ID:-}" != "sha256:3f1999aaaa706a5427e8c0d3139b30
     return 1 2>/dev/null || exit 1
 fi
 
-if [[ "${DAIA_TIKA_ARCHIVE_SHA256:-}" != "ed3fbd4c58bd8f86e7c932f31d250490d31fbb175b318e22fcb6f4f96baa5ae4" ]]; then
+if [[ "${DAIA_TIKA_ARCHIVE_SHA256:-}" != "888715bf884c6963d4d9ebb6d436d2aa9d66c1ac5d536e8cabd488cb72ed97b2" ]]; then
     config_log_error "Unexpected Tika archive SHA-256"
     return 1 2>/dev/null || exit 1
 fi
@@ -523,7 +523,7 @@ if [[ "${DAIA_SEARXNG_DOCKER_IMAGE_ID:-}" != "sha256:be131d45cb5daf22a1f47c530b6
     return 1 2>/dev/null || exit 1
 fi
 
-if [[ "${DAIA_SEARXNG_ARCHIVE_SHA256:-}" != "fbd19b12819ae924f5b4bc52cc51e1e05fed244be29f17dfc6cb81fae2139c1b" ]]; then
+if [[ "${DAIA_SEARXNG_ARCHIVE_SHA256:-}" != "5e28f09101e87924c5feee263010e46c55ba6430394daa9951cd1726ccf05903" ]]; then
     config_log_error "Unexpected SearXNG archive SHA-256"
     return 1 2>/dev/null || exit 1
 fi

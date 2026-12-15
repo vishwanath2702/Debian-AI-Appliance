@@ -5,7 +5,7 @@
 tika_validate() {
     local payload_root="${DAIA_PAYLOAD_ROOT:-/opt/daia/payload}"
     local archive="${payload_root}/images/tika.tar"
-    local expected_sha="ed3fbd4c58bd8f86e7c932f31d250490d31fbb175b318e22fcb6f4f96baa5ae4"
+    local expected_sha="888715bf884c6963d4d9ebb6d436d2aa9d66c1ac5d536e8cabd488cb72ed97b2"
     local actual_sha
 
     if [[ "${DAIA_ENABLE_TIKA:-false}" != "true" ]]; then

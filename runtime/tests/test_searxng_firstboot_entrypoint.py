@@ -69,7 +69,7 @@ class EntrypointTests(unittest.TestCase):
             self.source,
         )
         self.assertIn(
-            "fbd19b12819ae924f5b4bc52cc51e1e05fed244be29f17dfc6cb81fae2139c1b",
+            "5e28f09101e87924c5feee263010e46c55ba6430394daa9951cd1726ccf05903",
             self.source,
         )
 

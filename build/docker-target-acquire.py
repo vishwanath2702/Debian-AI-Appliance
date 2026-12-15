@@ -137,6 +137,88 @@ def repository_lines(data):
     return repositories
 
 
+
+def deb822_repository_lines(data, architecture):
+    repositories = []
+
+    allowed = {
+        "types", "uris", "suites", "components",
+        "signed-by", "architectures", "enabled",
+    }
+
+    for paragraph in re.split(
+        r"\n[ \t]*\n", data.decode("utf-8")
+    ):
+        fields = {}
+
+        for line in paragraph.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+
+            require(
+                not line[0].isspace() and ":" in line,
+                "Unsupported Deb822 continuation",
+            )
+
+            key, value = line.split(":", 1)
+            key = key.lower()
+
+            require(key in allowed and key not in fields,
+                    f"Unsupported Deb822 field: {key}")
+
+            fields[key] = value.strip()
+
+        if not fields:
+            continue
+
+        require(fields.get("enabled", "yes") in ("yes", "no"),
+                "Invalid Deb822 Enabled field")
+
+        if fields.get("enabled") == "no":
+            continue
+
+        require(fields.get("types") == "deb",
+                "Only binary Debian repositories supported")
+
+        require(
+            fields.get("signed-by") in (
+                "/usr/share/keyrings/debian-archive-keyring.gpg",
+                "/usr/share/keyrings/debian-archive-keyring.pgp",
+            ),
+            "Unapproved Deb822 signing keyring",
+        )
+
+        require(
+            fields.get("architectures", architecture).split()
+            == [architecture],
+            "Unsupported Deb822 architectures",
+        )
+
+        for key in ("uris", "suites", "components"):
+            require(fields.get(key), f"Missing Deb822 field: {key}")
+
+        for uri in fields["uris"].split():
+            for suite in fields["suites"].split():
+                require(
+                    suite in (
+                        "trixie", "trixie-updates",
+                        "trixie-security", "trixie-backports",
+                    ),
+                    f"Unapproved Deb822 suite: {suite}",
+                )
+
+                line = (
+                    f"deb {uri} {suite} "
+                    + fields["components"]
+                )
+
+                repositories.extend(
+                    repository_lines(line.encode("utf-8"))
+                )
+
+    return repositories
+
+
 def prepare(root, sandbox, archives):
     root = safe_directory(root)
     sandbox = safe_directory(sandbox)
@@ -171,8 +253,10 @@ def prepare(root, sandbox, archives):
 
         for source in sorted(sourceparts.iterdir()):
             if source.suffix == ".sources":
-                raise RuntimeError(
-                    f"Deb822 sources require explicit support: {source}"
+                repositories.extend(
+                    deb822_repository_lines(
+                        read_regular(source), architecture
+                    )
                 )
 
             if source.suffix == ".list":
@@ -365,12 +449,104 @@ def acquire(root, archives):
     print("TARGET_DOCKER_ACQUISITION=PASS", flush=True)
 
 
+
+
+def acquire_build_payload(root, payload):
+    import shutil
+
+    root = safe_directory(root)
+    payload = safe_directory(payload)
+
+    require(root != Path("/"), "Host root prohibited")
+
+    config = read_regular(payload / "config/pragna.conf")
+
+    flags = re.findall(
+        rb'(?m)^DAIA_ENABLE_DOCKER="(true|false)"$',
+        config,
+    )
+
+    require(len(flags) == 1, "Invalid Docker configuration")
+
+    if flags[0] == b"false":
+        print("DOCKER_TARGET_ACQUISITION=DISABLED", flush=True)
+        return
+
+    parent = payload / "payload/packages"
+    parent.mkdir(parents=True, exist_ok=True)
+    safe_directory(parent)
+
+    destination = parent / "docker"
+
+    require(not destination.is_symlink(),
+            "Unsafe Docker destination")
+
+    verifier = payload / "lib/docker-offline-verify.py"
+    read_regular(verifier)
+
+    with tempfile.TemporaryDirectory(
+        prefix=".docker-target-", dir=parent
+    ) as temporary:
+        staging = Path(temporary) / "archives"
+        staging.mkdir()
+
+        acquire(root, staging)
+
+        for name in ("lock", "partial"):
+            item = staging / name
+            if item.is_dir() and not item.is_symlink():
+                shutil.rmtree(item)
+            elif item.exists():
+                item.unlink()
+
+        archives = sorted(staging.glob("*.deb"))
+
+        require(archives, "No Docker archives acquired")
+        require(set(staging.iterdir()) == set(archives),
+                "Unexpected acquisition output")
+
+        for archive in archives:
+            read_regular(archive)
+            archive.chmod(0o644)
+
+        staging.chmod(0o755)
+
+        subprocess.run(
+            [
+                "/usr/bin/python3", "-I", "-B", "-u",
+                str(verifier), str(root), str(staging),
+            ],
+            stdin=subprocess.DEVNULL,
+            check=True,
+        )
+
+        backup = Path(temporary) / "previous"
+
+        if destination.exists():
+            safe_directory(destination)
+            destination.rename(backup)
+
+        try:
+            staging.rename(destination)
+        except BaseException:
+            if backup.exists():
+                backup.rename(destination)
+            raise
+
+    print("DOCKER_TARGET_PAYLOAD=PASS", flush=True)
+
+
 if __name__ == "__main__":
     try:
-        require(len(sys.argv) == 3,
-                "Usage: docker-target-acquire.py ROOTFS ARCHIVES")
+        if len(sys.argv) == 4 and sys.argv[1] == "--build-payload":
+            acquire_build_payload(
+                Path(sys.argv[2]), Path(sys.argv[3])
+            )
+        else:
+            require(len(sys.argv) == 3,
+                    "Usage: docker-target-acquire.py ROOTFS ARCHIVES")
 
-        acquire(Path(sys.argv[1]), Path(sys.argv[2]))
+            acquire(Path(sys.argv[1]), Path(sys.argv[2]))
 
     except Exception as error:
         print(f"ACQUISITION_FAILED={error}", file=sys.stderr)

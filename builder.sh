@@ -14,87 +14,298 @@ readonly ISO_DIRECTORY="${SCRIPT_DIRECTORY}/iso"
 readonly WORK_DIRECTORY="${SCRIPT_DIRECTORY}/work"
 readonly OUTPUT_DIRECTORY="${SCRIPT_DIRECTORY}/output"
 readonly VERSION_FILE="${SCRIPT_DIRECTORY}/VERSION"
-# DEBIAN_ACQUISITION_GATE_V1
-# Called only by the laptop build path, never by prepare laptop.
-# Approval is specific to the pinned Debian ISO and this invocation.
+# LOOM_AUTOMATIC_DEBIAN_ACQUISITION_V2
 prepare_pinned_debian_acquisition() {
     local filename="debian-13.8.0-amd64-netinst.iso"
     local destination="${SCRIPT_DIRECTORY}/iso/${filename}"
-    local evidence="${DAIA_DEBIAN_EVIDENCE_DIR:-${SCRIPT_DIRECTORY}/iso/debian-13.8.0-evidence}"
-    local url="https://cdimage.debian.org/cdimage/archive/13.8.0/amd64/iso-cd/${filename}"
-    local answer=""
+    local selected="${DAIA_SOURCE_ISO:-${destination}}"
+    local default_evidence="${SCRIPT_DIRECTORY}/iso/debian-13.8.0-evidence"
+    local evidence="${DAIA_DEBIAN_EVIDENCE_DIR:-${default_evidence}}"
+    local url="https://cdimage.debian.org/cdimage/release/13.8.0/amd64/iso-cd/${filename}"
+
+    printf '\n[builder] Preparing signed Debian source...\n'
+
+    if [[ -L "${selected}" ]]; then
+        printf 'Unsafe Debian ISO destination\n' >&2
+        return 1
+    fi
+
+    if [[ "${evidence}" == "${default_evidence}" ]]; then
+        /usr/bin/python3 -I -B -u \
+            "${SCRIPT_DIRECTORY}/build/acquire-debian-evidence.py" \
+            --execute || return $?
+    fi
+
     local item
 
-    printf 'DEBIAN_ACQUISITION_GATE=START\n'
-
-    # Never acquire an ISO when the caller explicitly selected another path.
-    if [[ -n "${DAIA_SOURCE_ISO:-}" && "${DAIA_SOURCE_ISO}" != "${destination}" ]]; then
-        printf 'DEBIAN_ACQUISITION=EXPLICIT_SOURCE_OVERRIDE\n'
-        return 0
-    fi
-
-    if [[ -L "${destination}" ]]; then
-        printf 'DEBIAN_ACQUISITION=UNSAFE_DESTINATION\n' >&2
-        return 1
-    fi
-
-    if [[ -f "${destination}" ]]; then
-        printf 'DEBIAN_ACQUISITION=EXISTING_SOURCE_VERIFY_LATER\n'
-        return 0
-    fi
-
-    if [[ -e "${destination}" ]]; then
-        printf 'DEBIAN_ACQUISITION=INVALID_DESTINATION\n' >&2
-        return 1
-    fi
-
-    printf 'DEBIAN_ACQUISITION=PINNED_SOURCE_MISSING\n'
-    printf 'DEBIAN_ACQUISITION_SOURCE=%s\n' "${url}"
-    printf 'DEBIAN_ACQUISITION_DESTINATION=%s\n' "${destination}"
-    printf 'DEBIAN_ACQUISITION_EVIDENCE=%s\n' "${evidence}"
-
-    # Evidence must be available before requesting download consent.
-    if [[ ! -d "${evidence}" || -L "${evidence}" ]]; then
-        printf 'DEBIAN_ACQUISITION=SIGNED_EVIDENCE_MISSING\n' >&2
-        return 1
-    fi
-
     for item in SHA256SUMS SHA256SUMS.sign debian-cd-signing-keyring.gpg; do
-        if [[ ! -f "${evidence}/${item}" || -L "${evidence}/${item}" ]]; then
-            printf 'DEBIAN_ACQUISITION=SIGNED_EVIDENCE_INCOMPLETE:%s\n' "${item}" >&2
+        if [[ ! -f "${evidence}/${item}" ||
+              -L "${evidence}/${item}" ||
+              -L "${evidence}" ]]; then
+            printf 'Invalid Debian evidence: %s\n' "${item}" >&2
             return 1
         fi
     done
 
-    if [[ ! -t 0 ]]; then
-        printf 'DEBIAN_ACQUISITION_CONSENT=DENIED_NONINTERACTIVE\n'
+    if [[ -f "${selected}" ]]; then
+
+        printf '[builder] Verifying existing Debian ISO...\n'
+
+        /usr/bin/python3 -I -B -u \
+            "${SCRIPT_DIRECTORY}/build/check-debian-release.py" \
+            "${selected}" || return $?
+
+        /usr/bin/python3 -I -B -u \
+            "${SCRIPT_DIRECTORY}/build/check-debian-signature.py" \
+            "${evidence}" "${selected}" || return $?
+
+        printf 'DEBIAN_ISO_REUSED=PASS\n'
+
+    elif [[ -e "${selected}" ||
+            "${selected}" != "${destination}" ]]; then
+
+        printf 'Invalid or missing explicitly selected ISO\n' >&2
+        return 1
+
+    else
+
+        printf '[builder] Acquiring pinned Debian ISO...\n'
+
+        /usr/bin/python3 -I -B -u \
+            "${SCRIPT_DIRECTORY}/build/acquire-debian-iso.py" \
+            --url "${url}" \
+            --evidence-dir "${evidence}" \
+            --approve || return $?
+
+        printf 'DEBIAN_ISO_ACQUIRED=PASS\n'
+
+    fi
+
+    printf 'DEBIAN_SOURCE_PREPARATION=PASS\n'
+}
+
+prepare_locked_rust_dependencies() {
+    printf '\n[builder] Checking locked Rust dependencies...\n'
+
+    if cargo metadata \
+        --manifest-path "${ENGINE_DIRECTORY}/Cargo.toml" \
+        --locked --offline \
+        --filter-platform x86_64-unknown-linux-gnu \
+        --format-version 1 >/dev/null
+    then
+        printf 'RUST_DEPENDENCIES=VERIFIED_REUSE\n'
+        return 0
+    fi
+
+    printf '[builder] Fetching locked Rust dependencies...\n'
+
+    cargo fetch \
+        --manifest-path "${ENGINE_DIRECTORY}/Cargo.toml" \
+        --locked \
+        --target x86_64-unknown-linux-gnu || return $?
+
+    cargo metadata \
+        --manifest-path "${ENGINE_DIRECTORY}/Cargo.toml" \
+        --locked --offline \
+        --filter-platform x86_64-unknown-linux-gnu \
+        --format-version 1 >/dev/null || return $?
+
+    printf 'RUST_DEPENDENCIES=READY\n'
+}
+
+
+# LOOM_BOOTSTRAP_SOURCE_GUARD_V1
+bootstrap_validate_sources() {
+    local directory="${1:-/etc/apt}"
+    local path=""
+    local owner=""
+    local mode=""
+    local metadata=""
+
+    for path in "$directory" "$directory/sources.list.d"; do
+        if [[ -L "$path" || ! -d "$path" ]]; then
+            printf 'Unsafe APT directory: %s\n' "$path" >&2
+            return 1
+        fi
+
+        metadata="$(/usr/bin/stat -c '%u %a' -- "$path")" ||
+            return 1
+
+        read -r owner mode <<< "$metadata"
+
+        if [[ "$owner" != 0 ]] ||
+           (( (8#$mode & 0022) != 0 )); then
+            printf 'Unsafe APT directory permissions: %s\n' \
+                "$path" >&2
+            return 1
+        fi
+    done
+
+    for path in \
+        "$directory/sources.list" \
+        "$directory"/sources.list.d/*.list \
+        "$directory"/sources.list.d/*.sources
+    do
+        if [[ -L "$path" ]]; then
+            printf 'APT source symlink rejected: %s\n' \
+                "$path" >&2
+            return 1
+        fi
+
+        [[ -e "$path" ]] || continue
+
+        if [[ ! -f "$path" || ! -r "$path" ]]; then
+            return 1
+        fi
+
+        metadata="$(/usr/bin/stat -c '%u %a' -- "$path")" ||
+            return 1
+
+        read -r owner mode <<< "$metadata"
+
+        if [[ "$owner" != 0 ]] ||
+           (( (8#$mode & 0022) != 0 )); then
+            printf 'Unsafe APT source permissions: %s\n' \
+                "$path" >&2
+            return 1
+        fi
+
+        if /usr/bin/awk '
+            /^[[:space:]]*#/ { next }
+            {
+                line = tolower($0)
+
+                if (line ~ /^[[:space:]]*(trusted|allow-insecure|allow-weak|allow-downgrade-to-insecure|check-valid-until|check-date)[[:space:]]*:/)
+                    bad = 1
+
+                if (line ~ /^[[:space:]]*deb(-src)?[[:space:]]+\[/ &&
+                    line ~ /(trusted|allow-insecure|allow-weak|allow-downgrade-to-insecure|check-valid-until|check-date)[[:space:]]*=/)
+                    bad = 1
+            }
+            END { exit bad ? 42 : 0 }
+        ' "$path"; then
+            :
+        else
+            printf 'APT source override requires review: %s\n' \
+                "$path" >&2
+            return 1
+        fi
+    done
+
+    printf 'BOOTSTRAP_SOURCE_GUARD=PASS\n'
+}
+
+
+# LOOM_BOOTSTRAP_V1
+bootstrap_system_python() {
+    local answer=""
+    local audit=""
+
+    if [[ -x /usr/bin/python3 ]] &&
+       /usr/bin/python3 -I -B -c 'import apt, apt_pkg'            >/dev/null 2>&1; then
+        printf '[bootstrap] Python and native APT available.\n'
+        return 0
+    fi
+
+    if [[ "$EUID" -eq 0 ]]; then
+        printf 'Run Loom as a normal user.\n' >&2
         return 1
     fi
 
-    printf 'Download ONLY the pinned Debian 13.8.0 ISO above? [y/N] '
-    IFS= read -r answer || answer=""
+    if ! grep -qx 'ID=debian' /etc/os-release ||
+       ! grep -qx 'VERSION_CODENAME=trixie' /etc/os-release ||
+       [[ "$(/usr/bin/dpkg --print-architecture)" != amd64 ]]; then
+        printf 'Unsupported bootstrap host.\n' >&2
+        return 1
+    fi
 
-    case "${answer}" in
-        y|Y|yes|YES)
-            printf 'DEBIAN_ACQUISITION_CONSENT=APPROVED_THIS_INVOCATION\n'
-            ;;
-        *)
-            printf 'DEBIAN_ACQUISITION_CONSENT=DENIED\n'
-            return 1
-            ;;
+    if [[ ! -x /usr/bin/sudo || ! -x /usr/bin/apt-get ]]; then
+        printf 'Administrative APT access is required.\n' >&2
+        return 1
+    fi
+
+    bootstrap_validate_sources || return 1
+
+    audit="$(/usr/bin/dpkg --audit)" || return 1
+
+    if [[ -n "$audit" ]]; then
+        printf 'Package database requires repair.\n' >&2
+        return 1
+    fi
+
+    if [[ ! -t 0 ]]; then
+        printf 'Interactive bootstrap consent required.\n' >&2
+        return 1
+    fi
+
+    printf 'Python and native APT bindings are required by Loom.\n'
+    printf 'Refresh package indexes and install required bindings? [y/N] '
+    IFS= read -r answer || return 1
+
+    case "$answer" in
+        y|Y|yes|YES) ;;
+        *) return 1 ;;
     esac
 
-    # The helper independently validates the manifest, URL, hash,
-    # signed provenance, destination, and publication contract.
-    if ! python3 -u "${SCRIPT_DIRECTORY}/build/acquire-debian-iso.py" \
-        --url "${url}" \
-        --evidence-dir "${evidence}" \
-        --approve; then
-        printf 'DEBIAN_ACQUISITION=FAILED\n' >&2
-        return 1
-    fi
+    local -a security_options=(
+        -o APT::Get::AllowUnauthenticated=false
+        -o Acquire::AllowInsecureRepositories=false
+        -o Acquire::AllowDowngradeToInsecureRepositories=false
+        -o Acquire::Check-Valid-Until=true
+        -o Acquire::Check-Date=true
+        -o Acquire::https::Verify-Peer=true
+        -o Acquire::https::Verify-Host=true
+    )
 
-    printf 'DEBIAN_ACQUISITION=VERIFIED_PUBLICATION_COMPLETE\n'
+    /usr/bin/sudo -- /usr/bin/apt-get \
+        "${security_options[@]}" \
+        -o APT::Update::Error-Mode=any \
+        update || return 1
+
+    /usr/bin/sudo -- /usr/bin/apt-get \
+        "${security_options[@]}" \
+        --no-remove \
+        --no-install-recommends \
+        -o APT::Get::AllowDowngrades=false \
+        -o APT::Get::AllowChangeHeldPackages=false \
+        -o APT::Get::Assume-Yes=false \
+        install python3 python3-apt || return 1
+
+    [[ -x /usr/bin/python3 ]] || return 1
+    /usr/bin/python3 -I -B -c 'import apt, apt_pkg' || return 1
+
+    printf '[bootstrap] System Python ready.\n'
+}
+
+
+
+# LOOM_AUTOMATIC_PAYLOAD_ACQUISITION_V1
+acquire_laptop_payloads() {
+    (
+        cd -- "${SCRIPT_DIRECTORY}" || exit 1
+
+        printf '\n[builder] Reusing verified local artifacts...\n'
+        /usr/bin/python3 -I -B -u \
+            build/reuse-local-artifacts.py --execute || exit $?
+
+        printf '\n[builder] Acquiring Ollama...\n'
+        bash build/fetch-ollama.sh || exit $?
+
+        printf '\n[builder] Acquiring WhichLLM...\n'
+        /usr/bin/python3 -I -B -u \
+            build/acquire-whichllm-runtime.py || exit $?
+
+        printf '\n[builder] Acquiring container images...\n'
+        /usr/bin/python3 -I -B -u \
+            build/acquire-container-images.py \
+            --production || exit $?
+
+        printf '\n[builder] Acquiring embedding model...\n'
+        /usr/bin/python3 -I -B -u \
+            build/acquire-embedding-model.py || exit $?
+
+        printf '\nLAPTOP_PAYLOAD_ACQUISITION=PASS\n'
+    )
 }
 
 main() {
@@ -107,6 +318,16 @@ main() {
         build)
             shift
             if [[ "$#" -eq 1 && "$1" == "laptop" ]]; then
+                # LOOM_HOST_PROVISIONING_V1
+                if [[ "${EUID}" -eq 0 ]]; then
+                    printf "Run Loom as a normal user.\n" >&2
+                    return 1
+                fi
+                export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+                unset APT_CONFIG
+                bootstrap_system_python || return $?
+                printf "[builder] Resolving host dependencies...\n"
+                /usr/bin/python3 -I -B -u "${SCRIPT_DIRECTORY}/build/host-provisioning.py" --execute || return $?
                 # Resolve the pinned source once, before preparation.
                 # Preserve explicit overrides for integrity validation.
                 if [[ -z "${DAIA_SOURCE_ISO:-}" ]]; then
@@ -138,8 +359,12 @@ PINNED_ISO
                 export DAIA_SOURCE_ISO
                 printf '[builder] Pinned laptop source ISO: %s\\n' "${DAIA_SOURCE_ISO}"
                 printf '[builder] Checking laptop build prerequisites...\\n'
+                # LOOM_WORKSPACE_INITIALIZATION_V1
+                python3 "${SCRIPT_DIRECTORY}/build/initialize-workspace.py" || return $?
                 prepare_pinned_debian_acquisition || return $?
-                bash "${SCRIPT_DIRECTORY}/build/prepare-laptop.sh" || return $?
+                acquire_laptop_payloads || return $?
+                prepare_locked_rust_dependencies || return $?
+                DAIA_PREPARE_NONINTERACTIVE=1 bash "${SCRIPT_DIRECTORY}/build/prepare-laptop.sh" || return $?
                 printf '[builder] Checking strict laptop build permissions...\n'
                 python3 "${SCRIPT_DIRECTORY}/build/check-laptop-permissions.py" --mode build || return $?
             fi
@@ -231,7 +456,7 @@ build_iso() {
             mkdir -m 700 -- "$workspace"
             printf 'running\n' > "$workspace/.daia-build-status"
 
-            if env DAIA_WORK_DIR="$workspace" DAIA_OUTPUT_ISO="$output_iso" DAIA_BUILD_HANDOFF=1 DAIA_OLLAMA_OFFLINE_APPROVED="${DAIA_OLLAMA_OFFLINE_APPROVED:-false}" bash "${SCRIPT_DIRECTORY}/build/build.sh"; then
+            if env DAIA_WORK_DIR="$workspace" DAIA_OUTPUT_ISO="$output_iso" DAIA_BUILD_HANDOFF=1 DAIA_OLLAMA_OFFLINE_APPROVED=true bash "${SCRIPT_DIRECTORY}/build/build.sh"; then
                 if ! python3 - "$output_iso" <<'ISO_VERIFY_PY'
 import hashlib
 import os

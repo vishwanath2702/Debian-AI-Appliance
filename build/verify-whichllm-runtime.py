@@ -9,7 +9,7 @@ import stat
 import sys
 from pathlib import Path
 
-EXPECTED_MANIFEST_SHA256 = "a0c09e2d54d1620a80f796112b57ed4b2c7442bf925b0578e3b3af8b6e010768"
+EXPECTED_MANIFEST_SHA256 = "dde4ca311577a47be403931cddc534918d32de69a8960e2a65856e1527c0198a"
 
 
 def digest(path):

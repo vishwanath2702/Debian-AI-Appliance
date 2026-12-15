@@ -93,12 +93,12 @@ class AcquisitionInventoryTests(unittest.TestCase):
 
             self.assertEqual(
                 actions["whichllm"],
-                "BLOCKED_NO_ACQUISITION_METHOD",
+                "ACQUIRE_DURING_BUILD",
             )
 
             self.assertEqual(
                 actions["embedding-model"],
-                "BLOCKED_NO_ACQUISITION_METHOD",
+                "ACQUIRE_DURING_BUILD",
             )
 
     def test_docker_directory_inventory(self):
@@ -119,7 +119,7 @@ class AcquisitionInventoryTests(unittest.TestCase):
 
             self.assertEqual(
                 entry["action"],
-                "VERIFY_TARGET_PACKAGE_CACHE",
+                "DEFER_TO_TARGET_ROOTFS",
             )
 
     def test_rejects_docker_regular_file_as_cache(self):

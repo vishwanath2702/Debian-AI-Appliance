@@ -1214,7 +1214,7 @@ print("SANDBOX_PREFLIGHT=PASS")
             ))
 
             require(
-                len(discovered) == 896,
+                len(discovered) == 898,
                 f"Unexpected unit test count: {len(discovered)}"
             )
 
@@ -1223,6 +1223,8 @@ print("SANDBOX_PREFLIGHT=PASS")
             require(
                 (
                     required | {
+                        "backend::iso::layout::tests::protected_ancestor_permission_matrix",
+                        "backend::iso::layout::tests::layout_accepts_group_write_beneath_private_ancestor",
                         "tests::content_import_directory_helper_rejects_world_writable_directory",
                         "tests::content_import_directory_helper_rejects_unsafe_parent_before_creation",
                     }
@@ -1241,7 +1243,7 @@ print("SANDBOX_PREFLIGHT=PASS")
 
             require(
                 summary(output) ==
-                ("ok", 892, 0, 4, 0, 0),
+                ("ok", 894, 0, 4, 0, 0),
                 "Unexpected ordinary regression accounting"
             )
 
@@ -1291,7 +1293,7 @@ print("SANDBOX_PREFLIGHT=PASS")
 
                 require(
                     summary(output) ==
-                    ("ok", 1, 0, 0, 0, 895),
+                    ("ok", 1, 0, 0, 0, 897),
                     f"Ownership accounting failed: {name}"
                 )
 
@@ -1314,11 +1316,11 @@ print("SANDBOX_PREFLIGHT=PASS")
 
             require(
                 summary(output) ==
-                ("ok", 1, 0, 0, 0, 895),
+                ("ok", 1, 0, 0, 0, 897),
                 "Trusted IPC accounting failed"
             )
 
-            log("ORDINARY_UNIT_TESTS_PASSED=892")
+            log("ORDINARY_UNIT_TESTS_PASSED=894")
             log("OWNERSHIP_UNIT_TESTS_PASSED=2")
             log("TRUSTED_IPC_TESTS_PASSED=1")
             log("TOTAL_UNIQUE_UNIT_TESTS_PASSED=895")
@@ -1407,7 +1409,7 @@ print("SANDBOX_PREFLIGHT=PASS")
             log("EXACT_WORKER_PEER_AUTHENTICATION=PASS")
             log("WORKER_PEER_TESTS_PASSED=1")
 
-            log("TOTAL_UNIQUE_TESTS_PASSED=898")
+            log("TOTAL_UNIQUE_TESTS_PASSED=900")
 
             importer_output = run(
                 sandbox() + [

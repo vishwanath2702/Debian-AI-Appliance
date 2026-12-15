@@ -56,6 +56,8 @@ impl Layout {
                 io::Error::new(io::ErrorKind::InvalidInput, "ISO workspace root is empty")
             })?;
 
+            let mut private_ancestor = false;
+
             for (index, component) in components.into_iter().enumerate() {
                 match component {
                     Component::RootDir => {}
@@ -73,7 +75,9 @@ impl Layout {
                             let directory = crate::secure_copy::open_or_create_directory_nofollow(
                                 &root_fd, &name,
                             )?;
-                            validate_iso_workspace_ancestor(&directory).map_err(|error| {
+                            private_ancestor = validate_iso_workspace_ancestor(
+                                &directory, private_ancestor,
+                            ).map_err(|error| {
                                 io::Error::new(
                                     error.kind(),
                                     format!("ISO ancestor component {:?}: {error}", name),
@@ -162,7 +166,10 @@ impl Layout {
     }
 }
 #[cfg(target_os = "linux")]
-fn validate_iso_workspace_ancestor(directory: &std::os::fd::OwnedFd) -> io::Result<()> {
+pub(super) fn validate_iso_workspace_ancestor(
+    directory: &std::os::fd::OwnedFd,
+    private_ancestor: bool,
+) -> io::Result<bool> {
     use rustix::fs::FileType;
 
     let metadata = rustix::fs::fstat(directory)?;
@@ -170,12 +177,17 @@ fn validate_iso_workspace_ancestor(directory: &std::os::fd::OwnedFd) -> io::Resu
     let effective_uid = rustix::process::geteuid().as_raw();
 
     let trusted_owner = metadata.st_uid == 0 || metadata.st_uid == effective_uid;
-    let protected_directory = mode & 0o022 == 0;
+    let protected_directory = mode & 0o7022 == 0;
+    let private_group_write = private_ancestor
+        && metadata.st_uid == effective_uid
+        && mode & 0o7002 == 0;
     let protected_sticky_directory = metadata.st_uid == 0 && mode & 0o7777 == 0o1777;
 
     if FileType::from_raw_mode(mode) != FileType::Directory
         || !trusted_owner
-        || !(protected_directory || protected_sticky_directory)
+        || !(protected_directory
+            || protected_sticky_directory
+            || private_group_write)
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -188,7 +200,9 @@ fn validate_iso_workspace_ancestor(directory: &std::os::fd::OwnedFd) -> io::Resu
         ));
     }
 
-    Ok(())
+    Ok(private_ancestor
+        || (metadata.st_uid == effective_uid
+            && mode & 0o7777 == 0o700))
 }
 
 #[cfg(target_os = "linux")]
@@ -213,7 +227,7 @@ fn open_or_create_private_directory(
 
     if FileType::from_raw_mode(metadata.st_mode) != FileType::Directory
         || metadata.st_uid != rustix::process::geteuid().as_raw()
-        || metadata.st_mode & 0o077 != 0
+        || metadata.st_mode & 0o7077 != 0
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -230,6 +244,79 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn protected_ancestor_permission_matrix() {
+        use std::os::unix::fs::PermissionsExt;
+        use rustix::fs::{Mode, OFlags};
+
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("ancestor");
+        std::fs::create_dir(&directory).unwrap();
+
+        for (mode, protected, accepted) in [
+            (0o755, false, true),
+            (0o775, false, false),
+            (0o775, true, true),
+            (0o770, true, true),
+            (0o777, true, false),
+            (0o2775, true, false),
+            (0o4775, true, false),
+            (0o1775, true, false),
+        ] {
+            std::fs::set_permissions(
+                &directory,
+                std::fs::Permissions::from_mode(mode),
+            ).unwrap();
+
+            let fd = rustix::fs::open(
+                &directory,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+                Mode::empty(),
+            ).unwrap();
+
+            assert_eq!(
+                super::validate_iso_workspace_ancestor(
+                    &fd, protected,
+                ).is_ok(),
+                accepted,
+                "mode={mode:o}, protected={protected}",
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn layout_accepts_group_write_beneath_private_ancestor() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(
+            temp.path(), std::fs::Permissions::from_mode(0o700),
+        ).unwrap();
+
+        let shared = temp.path().join("projects");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(
+            &shared, std::fs::Permissions::from_mode(0o775),
+        ).unwrap();
+
+        let workspace = shared.join("workspace");
+        Layout::new(&workspace).create().unwrap();
+
+        assert_eq!(
+            std::fs::metadata(&workspace)
+                .unwrap().permissions().mode() & 0o7777,
+            0o700,
+        );
+        assert_eq!(
+            std::fs::metadata(&shared)
+                .unwrap().permissions().mode() & 0o7777,
+            0o775,
+        );
+    }
+
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn layout_rejects_filesystem_root() {
         let error = Layout::new("/").create().unwrap_err();
 
@@ -241,18 +328,31 @@ mod tests {
     #[test]
     fn layout_rejects_group_writable_ancestor() {
         use std::os::unix::fs::PermissionsExt;
+        use rustix::fs::{Mode, OFlags};
 
         let temp = tempfile::tempdir().unwrap();
-        let ancestor = temp.path().join("shared");
-        let workspace = ancestor.join("workspace");
-
+        let ancestor = temp.path().join("unprotected");
         std::fs::create_dir(&ancestor).unwrap();
-        std::fs::set_permissions(&ancestor, std::fs::Permissions::from_mode(0o770)).unwrap();
 
-        let result = Layout::new(&workspace).create();
+        std::fs::set_permissions(
+            &ancestor,
+            std::fs::Permissions::from_mode(0o775),
+        ).unwrap();
 
-        assert!(result.is_err());
-        assert!(!workspace.exists());
+        let fd = rustix::fs::open(
+            &ancestor,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+            Mode::empty(),
+        ).unwrap();
+
+        let result = super::validate_iso_workspace_ancestor(
+            &fd, false,
+        );
+
+        assert_eq!(
+            result.unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied,
+        );
     }
 
     #[cfg(target_os = "linux")]

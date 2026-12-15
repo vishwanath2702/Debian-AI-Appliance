@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "distribution": "debian",
+  "release": "trixie",
+  "architecture": "amd64",
+  "rust": {
+    "minimum_version": "1.88.0",
+    "verified_version": "1.99.1",
+    "backports_suite": "trixie-backports",
+    "packages": [
+      "rustc",
+      "cargo"
+    ]
+  },
+  "dependencies": [
+    {
+      "package": "python3",
+      "commands": [
+        "python3"
+      ]
+    },
+    {
+      "package": "python3-apt",
+      "commands": []
+    },
+    {
+      "package": "git",
+      "commands": [
+        "git"
+      ]
+    },
+    {
+      "package": "build-essential",
+      "commands": [
+        "gcc",
+        "make"
+      ]
+    },
+    {
+      "package": "pkg-config",
+      "commands": [
+        "pkg-config"
+      ]
+    },
+    {
+      "package": "libssl-dev",
+      "commands": []
+    },
+    {
+      "package": "xorriso",
+      "commands": [
+        "xorriso"
+      ]
+    },
+    {
+      "package": "debootstrap",
+      "commands": [
+        "debootstrap"
+      ]
+    },
+    {
+      "package": "squashfs-tools",
+      "commands": [
+        "mksquashfs",
+        "unsquashfs"
+      ]
+    },
+    {
+      "package": "grub-common",
+      "commands": [
+        "grub-mkrescue",
+        "grub-mkimage"
+      ]
+    },
+    {
+      "package": "grub-pc-bin",
+      "commands": []
+    },
+    {
+      "package": "grub-efi-amd64-bin",
+      "commands": []
+    },
+    {
+      "package": "mtools",
+      "commands": [
+        "mformat",
+        "mcopy"
+      ]
+    },
+    {
+      "package": "dosfstools",
+      "commands": [
+        "mkfs.vfat"
+      ]
+    },
+    {
+      "package": "rsync",
+      "commands": [
+        "rsync"
+      ]
+    },
+    {
+      "package": "gpgv",
+      "commands": [
+        "gpgv"
+      ]
+    },
+    {
+      "package": "coreutils",
+      "commands": [
+        "sha256sum"
+      ]
+    },
+    {
+      "package": "curl",
+      "commands": [
+        "curl"
+      ]
+    },
+    {
+      "package": "wget",
+      "commands": [
+        "wget"
+      ]
+    },
+    {
+      "package": "zstd",
+      "commands": [
+        "zstd"
+      ]
+    },
+    {
+      "package": "xz-utils",
+      "commands": [
+        "xz"
+      ]
+    },
+    {
+      "package": "ca-certificates",
+      "commands": []
+    },
+    {
+      "package": "debian-archive-keyring",
+      "commands": []
+    },
+    {
+      "package": "python3-yaml",
+      "commands": []
+    },
+    {
+      "package": "debian-keyring",
+      "commands": []
+    },
+    {
+      "package": "python3-venv",
+      "commands": []
+    },
+    {
+      "package": "python3-pip",
+      "commands": []
+    },
+    {
+      "package": "python3-setuptools",
+      "commands": []
+    },
+    {
+      "package": "python3-wheel",
+      "commands": []
+    },
+    {
+      "package": "skopeo",
+      "commands": [
+        "skopeo"
+      ]
+    }
+  ]
+}

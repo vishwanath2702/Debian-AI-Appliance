@@ -30,9 +30,9 @@ POLICY = {
     "architecture": "amd64",
     "automatic_upgrade": False,
     "network_default": "deny",
-    "download_consent": "explicit_per_invocation",
-    "installation_consent": "explicit_per_invocation",
-    "acquisition_execution": "not_implemented",
+    "download_consent": "authorized_by_build_invocation",
+    "installation_consent": "native_apt_confirmation",
+    "acquisition_execution": "builder_orchestrated",
 }
 
 
@@ -179,7 +179,7 @@ def plan(root, manifest):
         if directory_asset and path.is_dir():
             presence = "directory_present_unverified"
             action = (
-                "VERIFY_TARGET_PACKAGE_CACHE"
+                "DEFER_TO_TARGET_ROOTFS"
                 if name == "docker"
                 else "VERIFY_EXISTING_DIRECTORY"
             )
@@ -193,10 +193,10 @@ def plan(root, manifest):
             presence = "missing"
             if name in BLOCKED:
                 action = "BLOCKED_UNRESOLVED_PROVENANCE"
-            elif name in ("embedding-model", "whichllm"):
-                action = "BLOCKED_NO_ACQUISITION_METHOD"
+            elif name == "docker":
+                action = "DEFER_TO_TARGET_ROOTFS"
             else:
-                action = "APPROVAL_REQUIRED_BEFORE_ACQUISITION"
+                action = "ACQUIRE_DURING_BUILD"
 
         results.append({
             "id": name,

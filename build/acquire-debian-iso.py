@@ -2,7 +2,7 @@
 """Acquire an explicitly approved, pinned Debian installation ISO.
 
 No automatic upgrades, key imports, evidence downloads, or overwrites.
-The caller must supply an official HTTPS archive URL and per-run consent.
+The caller must supply an official HTTPS release URL and per-run consent.
 """
 
 import argparse
@@ -74,7 +74,7 @@ def validate_url(url, filename):
     parsed = urlsplit(url)
 
     expected_path = (
-        "/cdimage/archive/13.8.0/amd64/iso-cd/"
+        "/cdimage/release/13.8.0/amd64/iso-cd/"
         + PINNED_FILENAME
     )
 
@@ -94,7 +94,7 @@ def validate_url(url, filename):
         or unquote(parsed.path) != expected_path
     ):
         raise ValueError(
-            "URL is not the exact pinned official Debian archive URL"
+            "URL is not the exact pinned official Debian release URL"
         )
 
     return url
@@ -103,11 +103,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(
         self, request, fp, code, message, headers, new_url
     ):
-        raise ValueError("HTTP redirects are prohibited")
+        if request.full_url != 'https://cdimage.debian.org/cdimage/release/13.8.0/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso':
+            raise ValueError("Unexpected redirect source")
+        if new_url != 'https://laotzu.ftp.acc.umu.se/cdimage/release/13.8.0/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso':
+            raise ValueError("Unexpected redirect destination")
+        report("DEBIAN_MIRROR_REDIRECT=ACCEPTED")
+        return super().redirect_request(
+            request, fp, code, message, headers, new_url
+        )
 
 def download(url, destination, expected, opener=None):
     if opener is None:
-        opener = urllib.request.build_opener(NoRedirect)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
 
     digest = hashlib.sha256()
     total = 0
@@ -452,7 +459,7 @@ def main():
 
     if not args.url:
         raise ValueError(
-            "Explicit official Debian archive URL required"
+            "Explicit official Debian release URL required"
         )
 
     report(

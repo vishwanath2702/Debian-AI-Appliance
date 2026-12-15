@@ -488,6 +488,7 @@ impl GrubRescueStage {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let mut output_parent_fd = rustix::fs::open("/", flags, Mode::empty())?;
         let uid = rustix::process::geteuid().as_raw();
+        let mut private_ancestor = false;
         for component in output_parent_path.components() {
             match component {
                 std::path::Component::RootDir => {}
@@ -505,16 +506,10 @@ impl GrubRescueStage {
                             }
                             Err(error) => return Err(error.into()),
                         };
-                    let m = rustix::fs::fstat(&output_parent_fd)?;
-                    if (m.st_uid != 0 && m.st_uid != uid)
-                        || (m.st_mode & 0o7022 != 0
-                            && !(m.st_uid == 0 && m.st_mode & 0o7777 == 0o1777))
-                    {
-                        return Err(io::Error::new(
-                            io::ErrorKind::PermissionDenied,
-                            "Untrusted output ancestor",
-                        ));
-                    }
+                    private_ancestor =
+                        super::layout::validate_iso_workspace_ancestor(
+                            &output_parent_fd, private_ancestor,
+                        )?;
                 }
                 _ => {
                     return Err(io::Error::new(

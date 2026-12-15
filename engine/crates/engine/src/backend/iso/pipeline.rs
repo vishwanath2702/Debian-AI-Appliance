@@ -48,6 +48,30 @@ impl IsoPipeline {
 
         if context.config.daia_payload_directory.is_some() {
             let payload = context.config.layout.daia_payload().join("opt/daia");
+
+            // Resolve Docker packages against the completed target
+            // root filesystem before offline closure verification.
+            #[cfg(not(test))]
+            {
+                let child = std::process::Command::new("/usr/bin/python3")
+                    .arg("-I")
+                    .arg("-B")
+                    .arg("-u")
+                    .arg("-c")
+                    .arg(include_str!("../../../../../../build/docker-target-acquire.py"))
+                    .arg("--build-payload")
+                    .arg(&context.config.rootfs)
+                    .arg(&payload)
+                    .stdin(std::process::Stdio::null())
+                    .status()?;
+
+                if !child.success() {
+                    return Err(io::Error::other(
+                        "Target Docker acquisition failed",
+                    ));
+                }
+            }
+
             let verifier = payload.join("lib/docker-offline-verify.py");
 
             let metadata = std::fs::symlink_metadata(&verifier).map_err(|error| {

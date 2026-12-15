@@ -3,5 +3,5 @@ name: open-webui
 artifacts:
   - source: payload/images/open-webui-v0.13.5-slim.tar
     destination: opt/daia/payload/images/open-webui.tar
-    sha256: 166668d048e6e0f1d1a275e3c78bcf39bd6e61339713093eb7ade25f8a5bc286
+    sha256: 223f152d7ffc929f5c15d7164f141e9a5d75472a950015fc38cfd9391de978da
     mode: "0644"

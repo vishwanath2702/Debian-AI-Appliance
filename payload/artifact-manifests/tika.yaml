@@ -3,5 +3,5 @@ name: tika
 artifacts:
   - source: payload/images/tika-3.3.3.0.tar
     destination: opt/daia/payload/images/tika.tar
-    sha256: ed3fbd4c58bd8f86e7c932f31d250490d31fbb175b318e22fcb6f4f96baa5ae4
+    sha256: 888715bf884c6963d4d9ebb6d436d2aa9d66c1ac5d536e8cabd488cb72ed97b2
     mode: "0644"

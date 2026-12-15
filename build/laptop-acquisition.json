@@ -4,9 +4,9 @@
   "architecture": "amd64",
   "automatic_upgrade": false,
   "network_default": "deny",
-  "download_consent": "explicit_per_invocation",
-  "installation_consent": "explicit_per_invocation",
-  "acquisition_execution": "not_implemented",
+  "download_consent": "authorized_by_build_invocation",
+  "installation_consent": "native_apt_confirmation",
+  "acquisition_execution": "builder_orchestrated",
   "host_tools": [
     "cargo",
     "rustc",

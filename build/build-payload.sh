@@ -1286,11 +1286,12 @@ stage_offline_components()
 {
     log_section "Staging offline components"
 
-    stage_directory_component \
-        "Docker packages" \
-        "$DAIA_ENABLE_DOCKER" \
-        "$DAIA_DOCKER_SOURCE_ABS" \
-        "$DAIA_PACKAGES_TARGET/docker" || return 1
+    # Docker dependencies are resolved against the completed
+    # target rootfs by the Rust ISO pipeline.
+    if [[ "$DAIA_ENABLE_DOCKER" == "true" ]]; then
+        printf '%s\n' \
+            "Docker package acquisition deferred to target rootfs"
+    fi
 
     if [[ "$DAIA_ENABLE_OLLAMA" == "true" ]]
     then

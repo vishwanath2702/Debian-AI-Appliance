@@ -41,7 +41,7 @@ class SearxngRuntimeContractTests(unittest.TestCase):
                     "DAIA_ENABLE_SEARXNG": "true",
                     "DAIA_PAYLOAD_ROOT": directory,
                     "DAIA_SEARXNG_DOCKER_IMAGE_ID": "sha256:be131d45cb5daf22a1f47c530b6d11063c76e53bf0efa99d047b07e4b3d4274d",
-                    "DAIA_SEARXNG_ARCHIVE_SHA256": "fbd19b12819ae924f5b4bc52cc51e1e05fed244be29f17dfc6cb81fae2139c1b",
+                    "DAIA_SEARXNG_ARCHIVE_SHA256": "5e28f09101e87924c5feee263010e46c55ba6430394daa9951cd1726ccf05903",
                 },
             )
             self.assertNotEqual(result.returncode, 0)
@@ -49,7 +49,7 @@ class SearxngRuntimeContractTests(unittest.TestCase):
     def test_image_identity_is_pinned(self):
         source = MODULE.read_text()
         self.assertIn("sha256:be131d45cb5daf22a1f47c530b6d11063c76e53bf0efa99d047b07e4b3d4274d", source)
-        self.assertIn("fbd19b12819ae924f5b4bc52cc51e1e05fed244be29f17dfc6cb81fae2139c1b", source)
+        self.assertIn("5e28f09101e87924c5feee263010e46c55ba6430394daa9951cd1726ccf05903", source)
 
     def test_network_separation_contract(self):
         source = MODULE.read_text()

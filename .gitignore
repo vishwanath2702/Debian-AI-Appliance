@@ -121,3 +121,39 @@ __pycache__/
 !build/tests/test_pgvector_shell_staging.py
 
 !/build/verify-whichllm-runtime.py
+
+# Loom workspace initialization sources
+!/build/initialize-workspace.py
+!/build/tests/test_initialize_workspace.py
+
+# Loom host dependency resolution sources
+!/build/host-dependencies.json
+!/build/resolve-host-dependencies.py
+!/build/tests/test_host_dependencies.py
+
+# Loom transaction approval sources
+!/build/transaction-approval.py
+!/build/tests/test_transaction_approval.py
+
+# Loom host provisioning controller
+!/build/host-provisioning.py
+!/build/tests/test_host_provisioning.py
+
+# Loom native APT transaction planner
+!build/native-apt-planner.py
+!build/tests/test_native_apt_planner.py
+
+# Loom verified local artifact reuse
+!/build/reuse-local-artifacts.py
+!/build/tests/test_reuse_local_artifacts.py
+
+# Loom Debian evidence acquisition
+!/build/acquire-debian-evidence.py
+!/build/tests/test_debian_evidence.py
+
+# WhichLLM acquisition source
+!/build/acquire-whichllm-runtime.py
+
+!/build/acquire-container-images.py
+
+!/build/acquire-embedding-model.py

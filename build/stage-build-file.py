@@ -65,7 +65,7 @@ def validate_path(value):
     return path
 
 
-def validate_directory(fd):
+def validate_directory(fd, private_ancestor=False):
     m = os.fstat(fd)
 
     require(stat.S_ISDIR(m.st_mode), "Not a directory")
@@ -76,9 +76,26 @@ def validate_directory(fd):
         and stat.S_IMODE(m.st_mode) == 0o1777
     )
 
+    private_group_write = (
+        private_ancestor
+        and m.st_uid == os.geteuid()
+        and not m.st_mode & 0o7002
+    )
+
     require(
-        sticky_root or not m.st_mode & 0o7022,
-        "Unsafe directory permissions"
+        sticky_root
+        or not m.st_mode & 0o7022
+        or private_group_write,
+        "Unsafe directory permissions: "
+        + os.readlink(f"/proc/self/fd/{fd}")
+    )
+
+    return (
+        private_ancestor
+        or (
+            m.st_uid == os.geteuid()
+            and stat.S_IMODE(m.st_mode) == 0o700
+        )
     )
 
 
@@ -89,10 +106,11 @@ def open_directory(path, create=False, trusted=False):
     require(".." not in path.parts, "Parent traversal refused")
 
     fd = os.open("/", DIR_FLAGS)
+    private_ancestor = False
 
     try:
         if trusted:
-            validate_directory(fd)
+            private_ancestor = validate_directory(fd, private_ancestor)
 
         for name in path.parts[1:]:
             try:
@@ -123,7 +141,7 @@ def open_directory(path, create=False, trusted=False):
             fd = child
 
             if trusted:
-                validate_directory(fd)
+                private_ancestor = validate_directory(fd, private_ancestor)
 
         return fd
 
