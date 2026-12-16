@@ -431,6 +431,28 @@ build_iso() {
             return 1
         fi
 
+        # Cleanup acquires its own exclusive workspace lock.
+        # Initialize the lock as the invoking user before sudo.
+        (
+            exec 9>>"$lock_file"
+            flock -n -x 9
+        ) || return 1
+
+        case "${DAIA_SKIP_AUTO_CLEANUP:-0}" in
+            0)
+                /usr/bin/sudo -- /usr/bin/bash "${SCRIPT_DIRECTORY}/build/clean.sh" --auto-clean --privileged --execute --confirm DELETE || return $?
+                ;;
+            1)
+                printf 'DAIA_AUTO_CLEANUP=SKIPPED\\n'
+                ;;
+            *)
+                printf 'Invalid DAIA_SKIP_AUTO_CLEANUP value\\n' >&2
+                return 1
+                ;;
+        esac
+
+        local build_result=0
+
         (
             exec 9>>"$lock_file"
             flock -n -x 9 || {
@@ -438,22 +460,7 @@ build_iso() {
                 exit 1
             }
 
-            # Explicit opt-in for preserving earlier build workspaces.
-            # The build lock remains held in either mode.
-            case "${DAIA_SKIP_AUTO_CLEANUP:-0}" in
-                0)
-                    DAIA_CLEANUP_LOCK_FD=9 bash "${SCRIPT_DIRECTORY}/build/clean.sh" --auto-clean --execute --confirm DELETE --lock-held
-                    ;;
-                1)
-                    printf 'DAIA_AUTO_CLEANUP=SKIPPED (explicit preservation)\\n'
-                    ;;
-                *)
-                    printf 'Error: DAIA_SKIP_AUTO_CLEANUP must be 0 or 1.\\n' >&2
-                    exit 1
-                    ;;
-            esac
-
-            mkdir -m 700 -- "$workspace"
+            mkdir -m 700 -- "$workspace" || exit 1
             printf 'running\n' > "$workspace/.daia-build-status"
 
             if env DAIA_WORK_DIR="$workspace" DAIA_OUTPUT_ISO="$output_iso" DAIA_BUILD_HANDOFF=1 DAIA_OLLAMA_OFFLINE_APPROVED=true bash "${SCRIPT_DIRECTORY}/build/build.sh"; then
@@ -496,19 +503,24 @@ ISO_VERIFY_PY
                 fi
                 printf 'succeeded\n' > "$workspace/.daia-build-status"
 
-                # The output ISO has passed the verification gate.
-                # Remove disposable successful-build intermediates
-                # while preserving the ISO in the output directory.
-                if ! DAIA_CLEANUP_LOCK_FD=9 bash "${SCRIPT_DIRECTORY}/build/clean.sh" --auto-clean --execute --confirm DELETE --lock-held; then
-                    printf 'Warning: post-build cleanup failed; verified ISO remains available.\n' >&2
-                fi
             else
                 result=$?
                 printf 'failed\n' > "$workspace/.daia-build-status"
                 exit "$result"
             fi
-        )
-        return
+        ) || build_result=$?
+
+        if [[ "$build_result" -ne 0 ]]; then
+            return "$build_result"
+        fi
+
+        # The build lock has been released. Cleanup obtains it
+        # independently and revalidates all candidates.
+        if ! /usr/bin/sudo -- /usr/bin/bash "${SCRIPT_DIRECTORY}/build/clean.sh" --auto-clean --privileged --execute --confirm DELETE; then
+            printf 'Warning: post-build cleanup failed; verified ISO remains available.\\n' >&2
+        fi
+
+        return 0
     fi
 
     local rootfs

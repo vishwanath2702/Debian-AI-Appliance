@@ -182,6 +182,48 @@ class PrivilegedCleanupTests(unittest.TestCase):
 
         self.assertTrue(self.target.is_dir())
 
+    def test_privileged_automatic_cleanup(self):
+        target = self.work / "daia-fresh-laptop-0001"
+        self.target.rename(target)
+        self.target = target
+        self.rootfs = target / "rootfs"
+        (target / ".daia-build-status").write_text("succeeded")
+
+        output = self.root / "output"
+        output.mkdir()
+        iso = output / "verified.iso"
+        iso.write_bytes(b"preserve ISO")
+
+        running = self.work / "daia-fresh-laptop-0002"
+        running.mkdir()
+        (running / ".daia-build-status").write_text("running")
+
+        unknown = self.work / "daia-fresh-laptop-0003"
+        unknown.mkdir()
+
+        args = [
+            "sudo", "-n", "bash", str(self.script),
+            "--auto-clean", "--privileged",
+            "--execute", "--confirm", "DELETE"
+        ]
+
+        with self.lock.open("r+") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.execute(args)
+            self.assert_refused(result, "holds the workspace lock")
+
+        result = self.execute(args)
+        self.assertEqual(
+            result.returncode, 0,
+            result.stdout + result.stderr
+        )
+        self.assertFalse(target.exists())
+        self.assertTrue(self.protected.exists())
+        self.assertTrue(running.exists())
+        self.assertTrue(unknown.exists())
+        self.assertEqual(iso.read_bytes(), b"preserve ISO")
+        self.assertEqual(self.sentinel.read_text(), "preserve")
+
     def test_privileged_deletion_and_preservation(self):
         before = self.lock.stat()
 

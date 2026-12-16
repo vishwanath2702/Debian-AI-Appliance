@@ -11,6 +11,7 @@ import sys
 import stat
 import shutil
 import fcntl
+import re
 from pathlib import Path
 
 root = Path(os.environ["PROJECT_ROOT"])
@@ -25,7 +26,7 @@ def mounts():
     for line in Path("/proc/self/mountinfo").read_text().splitlines():
         fields = line.split()
         if len(fields) >= 5:
-            result.add(fields[4].replace("\\040", " "))
+            result.add(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[4]))
     return result
 
 def safe_directory(path):
@@ -117,14 +118,16 @@ try:
         refuse("--execute requires --confirm DELETE")
     if auto_cleanup and selected is not None:
         refuse("automatic cleanup does not accept --workspace")
-    if auto_cleanup and execute and not lock_held:
+    if auto_cleanup and execute and not lock_held and not privileged:
         refuse("automatic deletion requires inherited build lock")
 
     if privileged:
-        if not execute or not confirmed or selected is None:
+        if not execute or not confirmed:
+            refuse("privileged cleanup requires confirmation")
+        if selected is None and not auto_cleanup:
             refuse("privileged cleanup requires one confirmed workspace")
-        if auto_cleanup or lock_held:
-            refuse("privileged cleanup cannot be automatic or inherited")
+        if lock_held:
+            refuse("privileged cleanup cannot inherit a lock")
         if os.geteuid() != 0:
             refuse("privileged cleanup requires explicit administrator authorization")
         sudo_uid = os.environ.get("SUDO_UID", "")
@@ -147,8 +150,20 @@ try:
             metadata = directory.lstat()
             if metadata.st_uid != expected_uid:
                 refuse("unexpected project directory ownership")
-            if metadata.st_mode & 0o022:
+            if metadata.st_mode & 0o002:
                 refuse("unsafe project directory permissions")
+            if metadata.st_mode & 0o020:
+                private = False
+                for ancestor in directory.parents:
+                    info = ancestor.lstat()
+                    if (
+                        info.st_uid == expected_uid
+                        and stat.S_IMODE(info.st_mode) == 0o700
+                    ):
+                        private = True
+                        break
+                if not private:
+                    refuse("unsafe project directory permissions")
 
     lock_path = work / ".daia-build-cleanup.lock"
     lock_flags = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -297,6 +312,12 @@ try:
                     )
                     if not stat.S_ISDIR(before.st_mode):
                         refuse("auto-clean target is not a directory")
+                    if before.st_uid != expected_uid:
+                        refuse("unexpected auto-clean workspace ownership")
+                    if privileged and not target.name.startswith(
+                        "daia-fresh-laptop-"
+                    ):
+                        refuse("privileged auto-clean requires laptop workspace")
 
                     marker = target / ".daia-build-status"
                     if marker.is_symlink() or not marker.is_file():
