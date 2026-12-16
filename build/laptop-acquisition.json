@@ -12,6 +12,7 @@
     "rustc",
     "xorriso",
     "debootstrap",
+    "mmdebstrap",
     "mksquashfs",
     "grub-mkrescue",
     "rsync",

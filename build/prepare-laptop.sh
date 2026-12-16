@@ -229,7 +229,7 @@ printf 'MODE=READ_ONLY\n'
 printf '=== HOST TOOL AUDIT ===\n'
 
 # Docker is not required for staging existing offline image archives.
-for tool in cargo rustc xorriso debootstrap mksquashfs \
+for tool in cargo rustc xorriso debootstrap mmdebstrap mksquashfs \
             grub-mkrescue rsync python3 sha256sum; do
     check_command "$tool"
 done
