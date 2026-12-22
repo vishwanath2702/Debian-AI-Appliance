@@ -154,8 +154,23 @@ impl LiveRootfsPreparer for SystemLiveRootfsPreparer {
 
         create_directory(&systemd_directory)?;
         create_directory(&multi_user_wants)?;
-        crate::installation::prepare_ssh_defaults(build_context.rootfs(), true)
-            .map_err(BuildError::Workspace)?;
+        crate::installation::prepare_ssh_defaults_with(
+            build_context.rootfs(),
+            true,
+            |target, link| {
+                create_symlink(target, link).map_err(|error| match error {
+                    BuildError::Workspace(source) => source,
+                    other => std::io::Error::other(format!("{other:?}")),
+                })
+            },
+            |path| {
+                remove_file(path).map_err(|error| match error {
+                    BuildError::Workspace(source) => source,
+                    other => std::io::Error::other(format!("{other:?}")),
+                })
+            },
+        )
+        .map_err(BuildError::Workspace)?;
 
         let default_target = systemd_directory.join("default.target");
 

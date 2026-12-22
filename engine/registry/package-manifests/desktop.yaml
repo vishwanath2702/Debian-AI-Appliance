@@ -39,6 +39,25 @@ packages:
   - firefox-esr
   - spice-vdagent
 
+  # Offline document readers and editors
+  - okular
+  - libreoffice-writer
+  - libreoffice-calc
+  - libreoffice-impress
+  - libreoffice-draw
+  - libreoffice-kf6
+  - libreoffice-help-en-us
+  - pdfarranger
+  - hunspell-en-us
+
+  # Document compatibility and Indian language fonts
+  - fonts-liberation2
+  - fonts-crosextra-carlito
+  - fonts-crosextra-caladea
+  - fonts-noto-core
+  - fonts-knda
+  - fonts-deva
+
   # Audio output and microphone input
   - pipewire
   - pipewire-pulse

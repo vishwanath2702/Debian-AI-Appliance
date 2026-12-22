@@ -1952,6 +1952,20 @@ fn prepare_host_firewall(root: &std::path::Path, ssh: bool) -> io::Result<()> {
 
 /// Mask both activation paths and remove image-time host identities.
 pub(crate) fn prepare_ssh_defaults(root: &std::path::Path, image: bool) -> io::Result<()> {
+    prepare_ssh_defaults_with(
+        root,
+        image,
+        |target, link| std::os::unix::fs::symlink(target, link),
+        |path| std::fs::remove_file(path),
+    )
+}
+
+pub(crate) fn prepare_ssh_defaults_with(
+    root: &std::path::Path,
+    image: bool,
+    create_mask: impl Fn(&std::path::Path, &std::path::Path) -> io::Result<()>,
+    remove_identity: impl Fn(&std::path::Path) -> io::Result<()>,
+) -> io::Result<()> {
     use std::fs;
     use std::path::{Component, Path};
     if !root.is_absolute() || root == Path::new("/")
@@ -1968,7 +1982,7 @@ pub(crate) fn prepare_ssh_defaults(root: &std::path::Path, image: bool) -> io::R
     }
     for unit in ["ssh.socket", "ssh.service"] {
         let dest = root.join("etc/systemd/system").join(unit);
-        match std::os::unix::fs::symlink("/dev/null", &dest) {
+        match create_mask(Path::new("/dev/null"), &dest) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                 if fs::read_link(&dest)? != Path::new("/dev/null") {
@@ -1989,7 +2003,7 @@ pub(crate) fn prepare_ssh_defaults(root: &std::path::Path, image: bool) -> io::R
                 if !image {
                     return Err(io::Error::other("unexpected preinstalled SSH identity"));
                 }
-                fs::remove_file(entry.path())?;
+                remove_identity(&entry.path())?;
             }
         }
     }
@@ -7603,5 +7617,131 @@ mod firmware_partition_layout_tests {
         assert_eq!(partitions[0].filesystem(), "fat32");
         assert_eq!(partitions[0].size_mib(), Some(512));
         assert_eq!(partitions[1].role(), InstallationPartitionRole::Root);
+    }
+}
+
+#[cfg(test)]
+mod ssh_image_regression_tests {
+    use super::prepare_ssh_defaults_with;
+    use std::cell::Cell;
+    use std::fs;
+    use std::io;
+    use std::path::Path;
+
+    #[test]
+    fn ssh_image_uses_injected_filesystem_operations() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let units = root.join("etc/systemd/system");
+        let ssh = root.join("etc/ssh");
+
+        fs::create_dir_all(&units).unwrap();
+        fs::create_dir_all(&ssh).unwrap();
+
+        for algorithm in ["rsa", "ecdsa", "ed25519"] {
+            for suffix in ["", ".pub"] {
+                fs::write(
+                    ssh.join(format!("ssh_host_{algorithm}_key{suffix}")),
+                    b"fixture",
+                ).unwrap();
+            }
+        }
+
+        fs::write(ssh.join("sshd_config"), b"fixture").unwrap();
+
+        let masks = Cell::new(0);
+        let removals = Cell::new(0);
+
+        prepare_ssh_defaults_with(
+            root,
+            true,
+            |target, link| {
+                assert_eq!(target, Path::new("/dev/null"));
+                assert_eq!(link.parent(), Some(units.as_path()));
+                masks.set(masks.get() + 1);
+                std::os::unix::fs::symlink(target, link)
+            },
+            |path| {
+                assert_eq!(path.parent(), Some(ssh.as_path()));
+                removals.set(removals.get() + 1);
+                fs::remove_file(path)
+            },
+        ).unwrap();
+
+        assert_eq!(masks.get(), 2);
+        assert_eq!(removals.get(), 6);
+        assert!(ssh.join("sshd_config").is_file());
+
+        for unit in ["ssh.socket", "ssh.service"] {
+            assert_eq!(
+                fs::read_link(units.join(unit)).unwrap(),
+                Path::new("/dev/null")
+            );
+        }
+
+        super::prepare_ssh_defaults(root, true).unwrap();
+    }
+
+    #[test]
+    fn ssh_image_rejects_unexpected_unit_override() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let units = root.join("etc/systemd/system");
+        fs::create_dir_all(&units).unwrap();
+
+        fs::write(units.join("ssh.socket"), b"existing").unwrap();
+
+        assert!(super::prepare_ssh_defaults(root, true).is_err());
+        assert_eq!(
+            fs::read(units.join("ssh.socket")).unwrap(),
+            b"existing"
+        );
+    }
+
+    #[test]
+    fn ssh_image_propagates_permission_failure() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("etc/systemd/system")).unwrap();
+
+        let error = prepare_ssh_defaults_with(
+            root,
+            true,
+            |_, _| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            |_| panic!("unexpected removal"),
+        ).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn ssh_image_rejects_symlinked_ssh_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+
+        fs::create_dir_all(root.join("etc/systemd/system")).unwrap();
+        fs::create_dir_all(root.join("outside")).unwrap();
+
+        std::os::unix::fs::symlink(
+            root.join("outside"),
+            root.join("etc/ssh"),
+        ).unwrap();
+
+        assert!(super::prepare_ssh_defaults(root, true).is_err());
+    }
+
+    #[test]
+    fn ssh_installed_identity_is_never_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+
+        fs::create_dir_all(root.join("etc/systemd/system")).unwrap();
+        fs::create_dir_all(root.join("etc/ssh")).unwrap();
+
+        let key = root.join("etc/ssh/ssh_host_rsa_key");
+        fs::write(&key, b"existing").unwrap();
+
+        assert!(super::prepare_ssh_defaults(root, false).is_err());
+        assert_eq!(fs::read(key).unwrap(), b"existing");
     }
 }
