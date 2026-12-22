@@ -4,7 +4,7 @@
 
 Loom is a Rust-based platform for building purpose-built Debian systems. Its first appliance, **Pragna** (Debian AI Appliance, or DAIA), turns a laptop into a local AI workstation with KDE Plasma, Ollama and Open WebUI.
 
-[Build Pragna](#building-pragna) · [Software stack](docs/pragna/software-stack.md) · [Engineering census](docs/project-census.md) · [Testing playbook](docs/testing/repository-testing-playbook.md)
+[Build Pragna](#building-pragna) · [Software stack](docs/pragna/software-stack.md) · [Engineering census](docs/project-census.md) · [Testing and validation](docs/testing/repository-testing-playbook.md)
 
 ## Why Loom?
 
@@ -113,7 +113,7 @@ The [December 22, 2026 census](docs/project-census.md) measures [source revision
 | Additional systemd integration test deferred | 1 |
 | Separate isolated TCP packet tests passed | 17 |
 
-**Physical validation is pending for this revision.** The next ISO still needs boot, installation, hardware, service, retrieval and recovery checks on the target laptop. Follow the [testing playbook](docs/testing/repository-testing-playbook.md) and the [physical validation checklist](docs/pragna/software-stack.md#physical-laptop-validation-pending).
+**Physical validation is pending for this revision.** The next ISO still needs boot, installation, hardware, service, retrieval and recovery checks on the target laptop. Follow the [testing and validation playbook](docs/testing/repository-testing-playbook.md) and the [physical validation checklist](docs/pragna/software-stack.md#physical-laptop-validation-pending).
 
 ## Documentation
 
@@ -121,7 +121,7 @@ The [December 22, 2026 census](docs/project-census.md) measures [source revision
 | --- | --- |
 | [Pragna software stack](docs/pragna/software-stack.md) | Components, service endpoints and installation choices |
 | [Engineering census](docs/project-census.md) | Dated measurements, test results and artifact inventory |
-| [Testing playbook](docs/testing/repository-testing-playbook.md) | Preparation, offline assets, Live USB and installation tests |
+| [Testing and validation](docs/testing/repository-testing-playbook.md) | Completed checks, repeatable tests and laptop acceptance criteria |
 | [Architecture index](docs/architecture/README.md) | Design documents and subsystem references |
 | [Product overview](docs/architecture/loom-daia-product-overview.md) | How Loom builds an appliance |
 | [Capability inventory](docs/architecture/loom-daia-capability-inventory.md) | Implementation and verification status |

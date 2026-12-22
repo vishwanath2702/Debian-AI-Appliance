@@ -1,48 +1,85 @@
-# Loom / DAIA Repository Testing Playbook
+# Loom — Testing and Validation Playbook
 
-**Status: active development — November 18, 2026.** This is a tester-oriented guide, not a released or fully validated installation procedure. The first appliance is DAIA/Pragna. Other Loom appliance families are planned.
+Use this guide to see what has already passed on Pragna and what to
+check when the source, build host, artifacts or hardware change.
+See the [software stack](../pragna/software-stack.md) for service
+details and the [engineering census](../project-census.md) for counts.
 
-## 1. What you need
+## 1. Verification record
 
-- An **amd64** Linux development host with sufficient disk space, a USB drive or spare test disk, and any network access needed to obtain approved missing assets.
-- Git, Rust/Cargo, and Debian ISO/build utilities required by the repository. Check the actual host and asset prerequisites before building:
+An earlier Pragna ISO was built and installed on the test laptop.
+The operator reported a successful installation and reinstall.
+The exact image checksum was not recorded in this checkpoint.
 
-  ```bash
-  bash builder.sh prepare laptop
-  ```
+### December 22, 2026
 
-- The **pinned Debian 13.8.0 (Trixie) amd64 netinst ISO** and its signed release evidence. The November 18 development-desktop checkpoint verified the previous Debian 13.7.0 source ISO. The November 28 Step 1565 checkpoint verified the current Debian 13.8.0 source ISO's checksum and Debian signature provenance; do not substitute an arbitrary matching filename.
-- Separately available offline payload artifacts, including the required Ollama archive, Open WebUI, PostgreSQL/pgvector and Apache Tika images, and WhichLLM components. A Git clone alone does **not** supply all large artifacts.
+| Scope | Evidence | Result |
+| --- | --- | --- |
+| Source at `2ea29142` | Steps 0174-R1 and 0174-R2 | 4,113 regression passes, zero failures, 39 ignored or skipped |
+| Firewall at the same source checkpoint | Step 0173C-G | 17 separate TCP checks passed in isolated network namespaces |
+| Debian source at `6486426d` | Step 0178 | Debian 13.8.0 amd64 netinst checksum and signed provenance verified |
+| Offline payloads | Steps 0178-A and 0178-B | All five archives matched the published SHA-256 values after three were reconstructed locally |
+| Development desktop | Step 0178-C | Host provisioning and build permissions passed with system Rust and Cargo 1.99.1 and PyYAML 6.0.2 |
 
-**Safety:** Use a dedicated test disk or VM. The installer can erase selected storage. Back up important data and confirm the target disk before any destructive step. Never test installation on your only copy of important data.
+The regression total combines 1,776 Rust passes, 1,892 runtime Python
+passes across 196 modules and 445 build Python passes across 47 modules.
+One additional Model Exporter test, `systemd_worker_state_staging_lifecycle`,
+was deferred because it needs a systemd-managed state directory.
 
-## 2. Online preparation and offline asset verification
+The Python runs used separate processes per module. Build tests used
+a compiled artifact planner and isolated PyYAML. The packet tests used
+real TCP connections with simulated Docker identities. Their 17 passes
+are separate from the regression total.
 
-1. Clone the repository: `git clone https://github.com/vishwanath2702/Debian-AI-Appliance.git` and enter the directory.
-2. Record the exact commit: `git rev-parse HEAD`.
-3. Run `bash builder.sh prepare laptop` to inspect required tools, source ISO, offline payload assets, and relevant verification results **without building an ISO**.
-4. Supply missing host tools or offline artifacts through trusted, independently verified sources. Review the preparation report before deciding whether to acquire anything.
-5. The laptop build entry point uses a pinned Debian 13.8.0 source. If that ISO is absent, the implemented Debian acquisition gate requires signed release evidence and **explicit consent for that invocation**. Do not assume the command may download other missing artifacts: their automatic acquisition is not yet implemented.
-6. Preserve verified downloads and evidence for reuse. Keep disposable build workspaces separate, and review available disk space before any build.
+**Still pending for the hardened revision:** build a new ISO, record
+its checksum and validate it on the laptop. Test real Docker connectivity,
+firewall startup, document retrieval and recovery after reboot. Record
+each result against that image. Other appliance profiles and RTX/Nouveau
+compatibility remain outside this checkpoint.
 
-The November 18, 2026 preparation checkpoint **passed on the development desktop**: host prerequisites, pinned Debian source verification, offline Rust resolution, and required local payload asset checks. This is not a fresh-clone or laptop-hardware certification, and it does not establish a fully offline build guarantee.
+## 2. Prepare a future test
 
-## 3. Build the laptop ISO
+Use a Debian 13 amd64 host, Git and a normal account with sudo access.
+Allow space for the source ISO, archives, workspace and output. Follow
+the [README](../../README.md#building-pragna) for first-time setup.
 
-After reviewing preparation results and obtaining **separate explicit approval for the build**, the intended public entry point is:
+From the repository root, record the revision and inspect prerequisites.
+
+```bash
+git rev-parse HEAD
+git status --short
+bash builder.sh prepare laptop
+```
+
+Preparation diagnoses missing tools and assets without starting a build.
+For an existing archive mismatch, preserve the original and compare it
+with the pinned manifest. Accept a replacement only after its full digest
+matches. Keep the Debian signature evidence with the source ISO.
+
+## 3. Build and identify the test image
+
+Obtain separate build approval before running the following command.
 
 ```bash
 bash builder.sh build laptop
 ```
 
-The builder now includes a laptop preparation and pinned Debian source acquisition gate. **The complete build path has not yet been validated end to end at this checkpoint.** Do not treat successful preparation, a successful command exit, or an existing ISO filename as proof that the intended laptop profile, payload, boot menu, and installer are correct.
+The builder can use sudo to refresh APT indexes, configure backports,
+install host dependencies and clean eligible build workspaces. It can
+acquire the pinned Debian image and signed evidence, reuse verified
+local files and download missing Ollama, WhichLLM, container and
+embedding assets. Plan for network access on a fresh host.
 
-For each build, capture visible timestamped stage progress in the invoking terminal, with contemporaneous logs where practical. Record the exact command, exit status, Git commit, profile, source ISO checksum, output ISO path and SHA-256 checksum, and relevant build logs. Do not silently download artifacts, install host packages, or overwrite existing ISO candidates without deliberate authorization.
+Record the command, revision, profile, UTC timestamp, exit status,
+build log, source checksum and output path under `output/`. Save
+`ISO_VERIFIED_BYTES` and `ISO_VERIFIED_SHA256` with the image.
+Verify that checksum before writing the USB. Back up important data
+and use a dedicated test disk.
 
 ## 4. Live USB smoke test — non-destructive first
 
 1. Verify the generated ISO checksum before writing it to a USB device.
-2. Carefully identify the USB target; writing an image to the wrong device destroys data.
+2. Carefully identify the USB target. Writing an image to the wrong device destroys data.
 3. Boot the test computer from USB and look for the **Try DAIA Live** and **Install DAIA** options. These are validation targets; report missing or broken options.
 4. Choose **Try DAIA Live** first. Check desktop/session startup, keyboard, display, storage visibility, Wi-Fi/Ethernet, Bluetooth where available, and basic hardware detection.
 5. Record whether the machine uses UEFI or Legacy BIOS, and whether boot succeeds with its default graphics drivers. An RTX machine using Nouveau is a **future compatibility test**, not a confirmed result.
@@ -53,7 +90,7 @@ A successful live boot does not prove the installer or persistent services work.
 
 After backups and target-device confirmation, exercise the Rust installer: hardware check, identity, administrator/root credentials, appliance profile, content sources, storage review, destructive confirmation, installation, and first boot. Record any unexpected navigation, partitioning, bootloader, or network behavior.
 
-On the installed laptop, verify the expected Ollama, PostgreSQL 17/pgvector, Apache Tika, and Open WebUI functionality. **Reboot at least once**, then confirm that configured services and data recover as intended without manual container starts. Record failures and logs; persistence after a real reboot remains under test.
+On the installed laptop, verify the expected Ollama, PostgreSQL 17/pgvector, Apache Tika, and Open WebUI functionality. **Reboot at least once**, then confirm that configured services and data recover as intended without manual container starts. Record failures and logs.
 
 Do not treat successful model import, successful ISO creation, and successful post-reboot recovery as interchangeable results.
 
@@ -70,38 +107,12 @@ Open a GitHub issue with:
 
 **Never publish passwords, private keys, authentication tokens, personal files, or database secrets.** Review logs before attaching them.
 
-## 7. Current verification boundaries
+## 7. Repeatable regression procedures
 
-- The November 18 development-desktop preparation and pinned Debian source verification passed; the scoped changes were committed and pushed as `162a59a4`.
-- The public laptop builder now has preparation and consent-gated pinned Debian acquisition, but **a new complete ISO build is not yet verified**.
-- Automatic acquisition of other missing offline application artifacts is not implemented; verified local copies are still required.
-- Physical laptop Live USB boot, installation, application integration, and post-reboot persistence/recovery remain separate test milestones.
-- RTX/Nouveau compatibility and other Loom appliance profiles are outside the confirmed laptop validation scope.
-
-See the repository [README](../../README.md) for project scope and status. Update this playbook as the public build interface and physical laptop test results are verified.
-
-## November 23, 2026 — Pragna documentation checkpoint
-
-The SearXNG source-control checkpoint is `cb27b8df`.
-Selected automated verification passed 599 tests across 51 suites.
-
-Before declaring the integration deployment-verified, build a
-new ISO only after explicit approval, then test Live USB boot,
-installation, networking, firstboot completion, SearXNG search,
-Open WebUI, PostgreSQL/pgvector, Tika, and recovery after reboot.
-
-Verify that internal RAG isolation is maintained and that
-web-search access does not bypass the intended trust boundary.
-
-Repository tests and local offline-archive presence are not
-substitutes for installed-laptop verification.
-
-## Consolidated isolated regression commands
-
-The November 2026 consolidated regression commands supersede
-earlier ad hoc commands for equivalent test coverage.
-
-Run from the repository root as an ordinary development user.
+Run the following commands as an ordinary user from the repository root
+when the relevant components change. These are the repository's isolated
+test entry points. Record their actual coverage separately from the
+December workspace and per-module runs.
 
 ### Rust regression
 
@@ -111,10 +122,6 @@ The default mode exercises the engine library, namespace
 ownership tests, trusted IPC, selected integration targets,
 worker peer authentication, restricted model importer, and
 the complete main DAIA CLI unit-test suite.
-
-Step 1572A recorded 901 unique Rust test passes, zero failures
-and one explicitly deferred test. This historical count does
-not include the subsequently added main CLI regression.
 
 ### Targeted main CLI regression
 
@@ -143,16 +150,6 @@ future explicitly selected use.
 Python mode uses the existing Bubblewrap sandbox, a private
 writable fixture copy, the offline Rust toolchain and the
 actual artifact planner for staging verification.
-
-The November 2026 source inventory consists of:
-
-- 193 runtime Python test modules.
-- 190 ordinary runtime modules.
-- Three primary namespace-root runtime modules.
-- Four supplemental namespace-root runtime modules.
-- 40 build Python test modules.
-- 39 ordinary build regression modules.
-- One privileged cleanup module with five deferred tests.
 
 Primary namespace-root execution is required by:
 
@@ -209,7 +206,15 @@ designated Pragna test laptop, verify:
 - UEFI and Legacy BIOS boot where applicable.
 - Live USB operation.
 - Install DAIA welcome-screen progression.
-- Complete graphical installation and reboot.
+- Complete the Rust installation wizard and reboot.
+- Selected timezone, locale, time synchronization, ZRAM and AppArmor.
+- SSH off by default and enabled only on an opt-in installation.
+- Firewall startup before networking and correct Docker connectivity.
+- Local WebUI access and blocked unsolicited remote access on port 3000.
+- Authorized Ollama access, peer reload and denial of new connections after revocation.
+- Index a disposable document with a unique phrase using Nomic embeddings.
+- Confirm retrieval cites the correct passage and survives reboot.
+- Confirm private document retrieval works with web search disabled.
 - Intel Wi-Fi firmware and KDE network management.
 - Bluetooth and supported USB network adapters.
 - Open WebUI and local Ollama.
