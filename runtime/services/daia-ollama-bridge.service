@@ -3,6 +3,9 @@ Description=DAIA private Open WebUI to Ollama bridge
 Requires=docker.service ollama.service
 After=docker.service ollama.service
 Wants=network-online.target
+Wants=daia-ollama-peer.service
+Requires=daia-firewall.service
+After=daia-firewall.service
 After=network-online.target
 
 Requires=daia-rag-recovery.service

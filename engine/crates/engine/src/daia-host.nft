@@ -1,0 +1,26 @@
+# Loom host firewall.
+# Preserve runtime-authorized Ollama peers across policy reloads.
+# Docker forwarding and NAT remain outside this policy.
+
+add table inet daia_host
+
+add set inet daia_host ollama_peers { type ifname . ipv4_addr . ipv4_addr; }
+
+add chain inet daia_host input { type filter hook input priority filter; policy drop; }
+
+flush chain inet daia_host input
+
+add rule inet daia_host input iifname "lo" accept
+add rule inet daia_host input ct state established,related accept
+
+add rule inet daia_host input udp sport 67 udp dport 68 accept
+add rule inet daia_host input udp sport 547 udp dport 546 accept
+
+add rule inet daia_host input ct state invalid drop
+
+add rule inet daia_host input meta l4proto icmp accept
+add rule inet daia_host input meta l4proto ipv6-icmp accept
+
+add rule inet daia_host input iifname . ip saddr . ip daddr @ollama_peers tcp dport 11434 accept
+
+# DAIA_SSH_POLICY

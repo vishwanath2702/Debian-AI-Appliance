@@ -4,6 +4,15 @@ packages:
   - live-boot
   - live-config
   - systemd-sysv
+  - systemd-timesyncd
+  - systemd-zram-generator
+  - tzdata
+  - locales-all
+  - apparmor
+  - apparmor-utils
+  - nftables
+  - intel-microcode
+  - firmware-intel-graphics
   - linux-image-amd64
   - linux-headers-amd64
   - initramfs-tools

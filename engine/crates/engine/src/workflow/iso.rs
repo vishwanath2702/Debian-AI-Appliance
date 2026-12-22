@@ -154,6 +154,8 @@ impl LiveRootfsPreparer for SystemLiveRootfsPreparer {
 
         create_directory(&systemd_directory)?;
         create_directory(&multi_user_wants)?;
+        crate::installation::prepare_ssh_defaults(build_context.rootfs(), true)
+            .map_err(BuildError::Workspace)?;
 
         let default_target = systemd_directory.join("default.target");
 

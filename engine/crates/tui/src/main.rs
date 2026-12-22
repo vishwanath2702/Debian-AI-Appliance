@@ -125,10 +125,32 @@ enum ExternalContentFocus {
     Back,
 }
 
+fn timezone_options() -> Vec<String> {
+    let mut zones = vec!["Etc/UTC".to_owned()];
+    let validator = LocalizationConfiguration::new("", "", "", "");
+    if let Ok(table) = std::fs::read_to_string("/usr/share/zoneinfo/zone.tab") {
+        for row in table.lines().filter(|row| !row.starts_with('#')) {
+            if let Some(zone) = row.split('\t').nth(2) {
+                if validator.clone().with_timezone(zone).is_ok()
+                    && std::path::Path::new("/usr/share/zoneinfo").join(zone).is_file()
+                {
+                    zones.push(zone.to_owned());
+                }
+            }
+        }
+    }
+    zones.sort();
+    zones.dedup();
+    zones
+}
+
 struct TuiState {
     wizard: WizardState,
     localization_field: usize,
-    localization_indices: [usize; 4],
+    localization_indices: [usize; 5],
+    zones: Vec<String>,
+    zone_manual: bool,
+    ssh_enabled: bool,
     hardware: Option<HardwareSummary>,
     hardware_error: Option<String>,
     appliance_profiles: Vec<model::ApplianceProfile>,
@@ -181,7 +203,10 @@ impl TuiState {
         Self {
             wizard,
             localization_field: 0,
-            localization_indices: [0; 4],
+            localization_indices: [0; 5],
+            zones: timezone_options(),
+            zone_manual: false,
+            ssh_enabled: false,
             hardware: None,
             hardware_error: None,
             appliance_profiles,
@@ -236,8 +261,27 @@ impl TuiState {
         }
     }
 
+    fn zone_index(&self) -> usize {
+        if self.zone_manual {
+            return self.localization_indices[4];
+        }
+        let country = self.localization_options(1)[self.localization_indices[1]];
+        let suggested = match country {
+            "IN" => "Asia/Kolkata",
+            "US" => "America/New_York",
+            "GB" => "Europe/London",
+            "FR" => "Europe/Paris",
+            "DE" => "Europe/Berlin",
+            "JP" => "Asia/Tokyo",
+            _ => "Etc/UTC",
+        };
+        self.zones.iter().position(|z| z == suggested)
+            .or_else(|| self.zones.iter().position(|z| z == "Etc/UTC"))
+            .unwrap_or(0)
+    }
+
     fn next_localization_field(&mut self) {
-        self.localization_field = (self.localization_field + 1).min(5);
+        self.localization_field = (self.localization_field + 1).min(6);
     }
 
     fn previous_localization_field(&mut self) {
@@ -246,11 +290,15 @@ impl TuiState {
 
     fn cycle_localization_option(&mut self, forward: bool) {
         let field = self.localization_field;
-        if field >= 4 {
+        if field >= 5 {
             return;
         }
 
-        let count = if field == 3 {
+        let count = if field == 4 {
+            self.localization_indices[4] = self.zone_index();
+            self.zone_manual = true;
+            self.zones.len()
+        } else if field == 3 {
             KEYBOARD_LAYOUTS.len()
         } else {
             self.localization_options(field).len()
@@ -270,18 +318,19 @@ impl TuiState {
 
     fn confirm_localization(&mut self) {
         match self.localization_field {
-            4 => {
+            5 => {
                 let language = self.localization_options(0)[self.localization_indices[0]];
                 let country = self.localization_options(1)[self.localization_indices[1]];
                 let locale = self.localization_options(2)[self.localization_indices[2]];
                 let keyboard = KEYBOARD_LAYOUTS[self.localization_indices[3]].id;
 
-                self.wizard.set_localization(LocalizationConfiguration::new(
-                    language, country, locale, keyboard,
-                ));
+                let config = LocalizationConfiguration::new(language, country, locale, keyboard)
+                    .with_timezone(self.zones[self.zone_index()].as_str())
+                    .expect("validated timezone");
+                self.wizard.set_localization(config);
                 self.next_screen();
             }
-            5 => self.previous_screen(),
+            6 => self.previous_screen(),
             _ => self.next_localization_field(),
         }
     }
@@ -1460,11 +1509,13 @@ fn render(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
 
     let detail = match state.screen {
         WizardScreen::Localization => {
-            let labels = ["Language", "Country / Region", "Locale", "Keyboard"];
+            let labels = ["Language", "Country / Region", "Locale", "Keyboard", "Timezone"];
             let mut rows = Vec::new();
 
             for (field, label) in labels.iter().enumerate() {
-                let value = if field == 3 {
+                let value = if field == 4 {
+                    state.zones[state.zone_index()].as_str()
+                } else if field == 3 {
                     KEYBOARD_LAYOUTS[state.localization_indices[field]].label
                 } else {
                     state.localization_options(field)[state.localization_indices[field]]
@@ -1479,8 +1530,8 @@ fn render(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
                 rows.push(format!("{marker} {label}: {value}"));
             }
 
-            let continue_marker = if state.localization_field == 4 { ">" } else { " " };
-            let back_marker = if state.localization_field == 5 { ">" } else { " " };
+            let continue_marker = if state.localization_field == 5 { ">" } else { " " };
+            let back_marker = if state.localization_field == 6 { ">" } else { " " };
 
             format!(
                 "Localization\n\n{}\n\n{continue_marker} Continue\n{back_marker} Back",
@@ -1581,7 +1632,8 @@ fn render(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
                     .collect::<Vec<_>>()
                     .join("\n\n");
 
-                format!("Choose the appliance profile that DAIA will configure.\n\n{profiles}")
+                let mark = if state.ssh_enabled { "x" } else { " " };
+                format!("Choose the appliance profile that DAIA will configure.\n[{mark}] Enable SSH server (Space to toggle, remote login on port 22)\n\n{profiles}")
             }
         }
         WizardScreen::ContentRepository => {
@@ -1889,6 +1941,8 @@ fn render(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
                 })
                 .unwrap_or_else(|| "Not selected".to_owned());
 
+            let ssh = if state.ssh_enabled { "Enabled" } else { "Disabled" };
+            let zone = state.wizard.localization().and_then(|c| c.timezone()).unwrap_or("Unset");
             let local_content = state.wizard.selected_external_content().len();
 
             let (hostname, domain_name, fqdn) =
@@ -1931,6 +1985,7 @@ fn render(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
                  Hostname: {hostname}\n\
                  Domain: {domain_name}\n\
                  FQDN: {fqdn}\n\
+                 Timezone: {zone}   SSH: {ssh}\n\
                  Installation storage: {storage}\n\
                  Administrator: {username}\n\
                  Display name: {display_name}\n\n\
@@ -2253,6 +2308,7 @@ fn run() -> io::Result<()> {
                 administrator_password,
             );
 
+            executor.set_ssh_enabled(state.ssh_enabled);
             if let Err(error) = execute_appliance_installation(&engine, &prepared, &mut executor) {
                 state.review_error = Some(format!("Installation failed: {error}"));
                 state.screen = WizardScreen::InstallationFailed;
@@ -2327,6 +2383,9 @@ fn run() -> io::Result<()> {
                 WelcomeAction::Start => state.next_screen(),
                 WelcomeAction::Quit => break Ok(()),
             },
+            KeyCode::Char(' ') if state.screen == WizardScreen::Profile => {
+                state.ssh_enabled = !state.ssh_enabled;
+            }
             KeyCode::Down if state.screen == WizardScreen::Profile => {
                 state.next_profile();
             }
@@ -3298,6 +3357,7 @@ mod tests {
         assert!(rendered.contains("Hostname: daia"));
         assert!(rendered.contains("Domain: home.arpa"));
         assert!(rendered.contains("FQDN: daia.home.arpa"));
+        assert!(rendered.contains("SSH: Disabled"));
         assert!(rendered.contains("review-admin"));
         assert!(rendered.contains("Review Administrator"));
         assert!(rendered.contains("Root and administrator passwords are configured"));
@@ -3332,6 +3392,7 @@ mod tests {
             "Country / Region:",
             "Locale:",
             "Keyboard:",
+            "Timezone:",
             "Continue",
             "Back",
         ] {
@@ -3372,6 +3433,40 @@ mod tests {
     }
 
     #[test]
+    fn localization_timezone_override_survives_country_change() {
+        let mut state = TuiState::new();
+        state.screen = WizardScreen::Localization;
+        state.zones = vec!["Asia/Kolkata".into(), "Etc/UTC".into()];
+        assert_eq!(state.zones[state.zone_index()], "Asia/Kolkata");
+        state.localization_field = 4;
+        state.cycle_localization_option(true);
+        state.localization_field = 1;
+        state.cycle_localization_option(true);
+        state.cycle_localization_option(false);
+        assert_eq!(state.zones[state.zone_index()], "Etc/UTC");
+        state.localization_field = 5;
+        state.confirm_localization();
+        assert_eq!(state.wizard.localization().unwrap().timezone(), Some("Etc/UTC"));
+    }
+
+    #[test]
+    fn localization_timezone_auto_and_back() {
+        let mut state = TuiState::new();
+        state.screen = WizardScreen::Localization;
+        state.zones = vec!["America/New_York".into(), "Asia/Kolkata".into(), "Etc/UTC".into()];
+        state.localization_field = 1;
+        state.cycle_localization_option(true);
+        assert_eq!(state.zones[state.zone_index()], "America/New_York");
+        state.localization_field = 4;
+        state.cycle_localization_option(false);
+        assert_eq!(state.zones[state.zone_index()], "Etc/UTC");
+        state.localization_field = 6;
+        state.confirm_localization();
+        assert_eq!(state.screen, WizardScreen::Welcome);
+        assert!(state.wizard.localization().is_none());
+    }
+
+    #[test]
     fn localization_can_select_indian_keyboard() {
         let mut state = TuiState::new();
         state.screen = WizardScreen::Localization;
@@ -3383,7 +3478,7 @@ mod tests {
             .expect("Indian keyboard must be available");
 
         state.localization_indices[3] = indian_index;
-        state.localization_field = 4;
+        state.localization_field = 5;
         state.confirm_localization();
 
         let selected = state.wizard.localization().expect("localization saved");
@@ -3397,7 +3492,7 @@ mod tests {
     fn localization_supports_us_keyboard_for_india() {
         let mut state = TuiState::new();
         state.screen = WizardScreen::Localization;
-        state.localization_field = 4;
+        state.localization_field = 5;
         state.confirm_localization();
 
         let selected = state.wizard.localization().expect("localization saved");
@@ -3431,7 +3526,7 @@ mod tests {
         for _ in 0..10 {
             state.next_localization_field();
         }
-        assert_eq!(state.localization_field, 5);
+        assert_eq!(state.localization_field, 6);
 
         state.localization_field = 3;
         let original = state.localization_indices[3];

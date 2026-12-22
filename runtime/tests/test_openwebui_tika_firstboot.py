@@ -132,6 +132,7 @@ docker() {
             "TIKA_ID": TIKA,
             "IMAGE_ID": IMAGE,
             "DAIA_ENABLE_TIKA": "true" if enabled else "false",
+            "DAIA_ENABLE_EMBEDDING_MODEL": "false",
             **options,
         }
         result = subprocess.run(
@@ -235,6 +236,49 @@ docker() {
             any(x.startswith("register --verify-running") for x in calls)
         )
 
+
+    def test_embedding_defaults_use_trusted_bridge(self):
+        bridge = "http://172.30.5.1:11434"
+        self.script = self.script.replace("http://127.0.0.1:11434", bridge)
+        result, calls = self.execute(
+            "openwebui_install", DAIA_ENABLE_EMBEDDING_MODEL="true",
+            DAIA_ENABLE_SEARXNG="true",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        create, = [x for x in calls if x.startswith("docker container create ")]
+        args = create.split()
+        env = [args[i + 1] for i, arg in enumerate(args) if arg == "--env"]
+        for expected in (
+            "RAG_EMBEDDING_ENGINE=ollama",
+            "RAG_EMBEDDING_MODEL=nomic-embed-text:latest",
+            "RAG_OLLAMA_BASE_URL=" + bridge,
+            "OLLAMA_BASE_URL=" + bridge,
+            "CONTENT_EXTRACTION_ENGINE=tika",
+            "WEB_SEARCH_ENGINE=searxng",
+        ):
+            key = expected.split("=", 1)[0] + "="
+            self.assertEqual([x for x in env if x.startswith(key)], [expected])
+        self.assertNotIn("ENABLE_PERSISTENT_CONFIG=false", env)
+        self.assertNotIn("RESET_CONFIG_ON_START=true", env)
+        self.assertNotIn("DEFAULT_MODELS=", create)
+
+    def test_disabled_embedding_omits_defaults(self):
+        result, calls = self.execute(
+            "openwebui_install", DAIA_ENABLE_EMBEDDING_MODEL="false",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        create, = [x for x in calls if x.startswith("docker container create ")]
+        self.assertNotIn("RAG_EMBEDDING_", create)
+        self.assertNotIn("RAG_OLLAMA_BASE_URL=", create)
+
+    def test_embedding_enabled_preserves_existing_container(self):
+        result, calls = self.execute(
+            "openwebui_install", MOCK_EXIST="1",
+            DAIA_ENABLE_EMBEDDING_MODEL="true",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(x.startswith("docker container create ") for x in calls))
+        self.assertTrue(any(x.startswith("register --verify-running ") for x in calls))
 
     def test_searxng_feature_defaults(self):
         result, calls = self.execute(

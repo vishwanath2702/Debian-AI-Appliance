@@ -497,6 +497,14 @@ openwebui_install() {
     # and an existing application database retains user choices.
     local -a application_defaults=()
 
+    if [[ "${DAIA_ENABLE_EMBEDDING_MODEL:-false}" == "true" ]]; then
+        application_defaults+=(
+            --env "RAG_EMBEDDING_ENGINE=ollama"
+            --env "RAG_EMBEDDING_MODEL=nomic-embed-text:latest"
+            --env "RAG_OLLAMA_BASE_URL=${ollama_url}"
+        )
+    fi
+
     if [[ "${DAIA_ENABLE_SEARXNG:-false}" == "true" ]]; then
         application_defaults+=(
             --env "ENABLE_WEB_SEARCH=true"

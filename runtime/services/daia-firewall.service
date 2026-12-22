@@ -1,0 +1,19 @@
+[Unit]
+Description=DAIA host input policy
+DefaultDependencies=no
+Wants=network-pre.target
+After=local-fs.target nftables.service
+Before=network-pre.target ssh.service NetworkManager.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/daia-host.nft
+ExecReload=/usr/sbin/nft -f /etc/daia-host.nft
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+
+[Install]
+WantedBy=sysinit.target
+RequiredBy=network-pre.target ssh.service NetworkManager.service

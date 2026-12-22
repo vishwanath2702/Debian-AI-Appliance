@@ -1333,6 +1333,10 @@ pub trait InstallationCommandRunner {
 }
 /// Writes files into the installed system.
 pub trait InstallationFileWriter {
+    fn write_timezone(&mut self, _root: &std::path::Path, _zone: &str) -> io::Result<()> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "timezone writer unavailable"))
+    }
+
     fn write(&mut self, path: &std::path::Path, contents: &[u8]) -> io::Result<()>;
 
     /// Reads the installed system's hosts file without following symlinks.
@@ -1361,6 +1365,59 @@ pub trait InstallationFileWriter {
 pub struct SystemInstallationFileWriter;
 
 impl InstallationFileWriter for SystemInstallationFileWriter {
+    fn write_timezone(&mut self, root: &std::path::Path, zone: &str) -> io::Result<()> {
+        use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, ResolveFlags};
+        use std::io::Read;
+        use std::path::{Component, Path};
+
+        let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "invalid timezone target");
+        if !root.is_absolute() || root == Path::new("/")
+            || root.components().any(|c| matches!(c, Component::ParentDir))
+            || zone.is_empty() || zone.len() > 255
+            || zone.split('/').any(|p| p.is_empty() || p.starts_with('-')
+                || !p.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+-".contains(&b)))
+        {
+            return Err(invalid());
+        }
+
+        let dir = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY;
+        let strict = ResolveFlags::NO_SYMLINKS | ResolveFlags::BENEATH;
+        let base = fs::openat2(fs::CWD, root, dir, Mode::empty(), ResolveFlags::NO_SYMLINKS)?;
+        let etc = fs::openat2(&base, "etc", dir, Mode::empty(), strict)?;
+        let db = fs::openat2(&base, "usr/share/zoneinfo", dir, Mode::empty(), strict)?;
+        let fd = fs::openat2(
+            &db, zone, OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(), ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
+        )?;
+        let mut file = std::fs::File::from(fd);
+        if !file.metadata()?.is_file() {
+            return Err(invalid());
+        }
+        let mut magic = [0; 4];
+        file.read_exact(&mut magic)?;
+        if &magic != b"TZif" {
+            return Err(invalid());
+        }
+        match fs::statat(&etc, "localtime", AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(st) => {
+                let kind = FileType::from_raw_mode(st.st_mode);
+                if !kind.is_symlink() && !kind.is_file() {
+                    return Err(invalid());
+                }
+            }
+            Err(rustix::io::Errno::NOENT) => {}
+            Err(e) => return Err(e.into()),
+        }
+        let tmp = format!(".daia-zone-{}", std::process::id());
+        let dest = format!("../usr/share/zoneinfo/{zone}");
+        fs::symlinkat(dest.as_str(), &etc, tmp.as_str())?;
+        if let Err(e) = fs::renameat(&etc, tmp.as_str(), &etc, "localtime") {
+            let _ = fs::unlinkat(&etc, tmp.as_str(), AtFlags::empty());
+            return Err(e.into());
+        }
+        Ok(())
+    }
+
     fn write(&mut self, path: &std::path::Path, contents: &[u8]) -> io::Result<()> {
         std::fs::write(path, contents)
     }
@@ -1438,7 +1495,7 @@ impl InstallationFileWriter for SystemInstallationFileWriter {
                 .any(|component| matches!(component, std::path::Component::ParentDir))
             || !matches!(
                 relative_path.to_str(),
-                Some("etc/default/locale" | "etc/default/keyboard" | "etc/hostname" | "etc/hosts")
+                Some("etc/locale.conf" | "etc/default/keyboard" | "etc/hostname" | "etc/hosts")
             )
         {
             return Err(io::Error::new(
@@ -1454,7 +1511,7 @@ impl InstallationFileWriter for SystemInstallationFileWriter {
         )?;
 
         let parent_directory = match relative_path.to_str() {
-            Some("etc/hostname" | "etc/hosts") => "etc",
+            Some("etc/hostname" | "etc/hosts" | "etc/locale.conf") => "etc",
             _ => "etc/default",
         };
 
@@ -1800,6 +1857,145 @@ fn destructive_storage_validation_rejects_unsafe_targets() {
     }
 }
 
+/// Render the appliance firewall without changing the running host.
+fn prepare_host_firewall(root: &std::path::Path, ssh: bool) -> io::Result<()> {
+    use rustix::fs::{FileType, Mode, OFlags, ResolveFlags};
+    use std::io::{Read, Write};
+    use std::path::{Component, Path};
+
+    if !root.is_absolute()
+        || root == Path::new("/")
+        || root.components().any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(io::Error::other("invalid firewall target root"));
+    }
+
+    let template = include_str!("daia-host.nft");
+    let marker = "# DAIA_SSH_POLICY";
+
+    if template.matches(marker).count() != 1
+        || template.contains("tcp dport 22 ")
+        || template.contains("flush ruleset")
+        || !template.contains("policy drop;")
+    {
+        return Err(io::Error::other("invalid host firewall template"));
+    }
+
+    let policy = template.replace(
+        marker,
+        if ssh {
+            "add rule inet daia_host input tcp dport 22 accept"
+        } else {
+            "# SSH disabled"
+        },
+    );
+
+    let root_fd = rustix::fs::open(
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+
+    let etc_fd = rustix::fs::openat2(
+        &root_fd,
+        "etc",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+    )?;
+
+    let name = "daia-host.nft";
+
+    match rustix::fs::openat(
+        &etc_fd,
+        name,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL
+            | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_bits_truncate(0o644),
+    ) {
+        Ok(fd) => {
+            let mut file = std::fs::File::from(fd);
+            file.write_all(policy.as_bytes())?;
+            file.sync_all()?;
+        }
+        Err(rustix::io::Errno::EXIST) => {
+            let fd = rustix::fs::openat(
+                &etc_fd,
+                name,
+                OFlags::RDONLY | OFlags::NOFOLLOW
+                    | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?;
+
+            let metadata = rustix::fs::fstat(&fd)?;
+
+            if !FileType::from_raw_mode(metadata.st_mode).is_file()
+                || metadata.st_nlink != 1
+            {
+                return Err(io::Error::other("unsafe firewall destination"));
+            }
+
+            let mut existing = Vec::new();
+            std::fs::File::from(fd)
+                .take(policy.len() as u64 + 1)
+                .read_to_end(&mut existing)?;
+
+            if existing != policy.as_bytes() {
+                return Err(io::Error::other("unexpected existing firewall policy"));
+            }
+        }
+        Err(error) => return Err(error.into()),
+    }
+
+    Ok(())
+}
+
+/// Mask both activation paths and remove image-time host identities.
+pub(crate) fn prepare_ssh_defaults(root: &std::path::Path, image: bool) -> io::Result<()> {
+    use std::fs;
+    use std::path::{Component, Path};
+    if !root.is_absolute() || root == Path::new("/")
+        || root.components().any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(io::Error::other("invalid SSH image root"));
+    }
+    for name in ["", "etc", "etc/systemd", "etc/systemd/system", "etc/ssh"] {
+        match fs::symlink_metadata(if name.is_empty() { root.to_owned() } else { root.join(name) }) {
+            Ok(m) if m.is_dir() => {}
+            Err(e) if name == "etc/ssh" && e.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err(io::Error::other("unsafe SSH image directory")),
+        }
+    }
+    for unit in ["ssh.socket", "ssh.service"] {
+        let dest = root.join("etc/systemd/system").join(unit);
+        match std::os::unix::fs::symlink("/dev/null", &dest) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if fs::read_link(&dest)? != Path::new("/dev/null") {
+                    return Err(io::Error::other("unexpected SSH unit override"));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let ssh = root.join("etc/ssh");
+    if ssh.try_exists()? {
+        for entry in fs::read_dir(ssh)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("ssh_host_") &&
+                (name.ends_with("_key") || name.ends_with("_key.pub")) {
+                if !image {
+                    return Err(io::Error::other("unexpected preinstalled SSH identity"));
+                }
+                fs::remove_file(entry.path())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub struct SystemInstallationOperationExecutor<
     R,
     W = SystemInstallationFileWriter,
@@ -1812,6 +2008,7 @@ pub struct SystemInstallationOperationExecutor<
     runtime_payload_directory: PathBuf,
     imported_content: Vec<model::ImportedContentItem>,
     root_password: String,
+    ssh_enabled: bool,
     administrator_password: String,
 }
 
@@ -1834,6 +2031,7 @@ where
             runtime_payload_directory: PathBuf::from(RUNTIME_PAYLOAD_DIRECTORY),
             imported_content: Vec::new(),
             root_password: String::new(),
+            ssh_enabled: false,
             administrator_password: String::new(),
         }
     }
@@ -1859,6 +2057,10 @@ where
 }
 
 impl<R, W, S> SystemInstallationOperationExecutor<R, W, S> {
+    pub fn set_ssh_enabled(&mut self, enabled: bool) {
+        self.ssh_enabled = enabled;
+    }
+
     /// Returns content realized during successful installation operations.
     #[must_use]
     pub fn imported_content(&self) -> &[model::ImportedContentItem] {
@@ -1881,6 +2083,7 @@ where
             runtime_payload_directory: PathBuf::from(RUNTIME_PAYLOAD_DIRECTORY),
             imported_content: Vec::new(),
             root_password: String::new(),
+            ssh_enabled: false,
             administrator_password: String::new(),
         }
     }
@@ -1903,6 +2106,7 @@ impl
             runtime_payload_directory: PathBuf::from(RUNTIME_PAYLOAD_DIRECTORY),
             imported_content: Vec::new(),
             root_password,
+            ssh_enabled: false,
             administrator_password,
         }
     }
@@ -2469,10 +2673,17 @@ where
                     root.join("etc"),
                     root.join("etc/default"),
                     root.join("etc/default/locale"),
+                    root.join("etc/locale.conf"),
                     root.join("etc/default/keyboard"),
                 ] {
                     match std::fs::symlink_metadata(&candidate) {
                         Ok(metadata) if metadata.file_type().is_symlink() => {
+                            if candidate == root.join("etc/default/locale")
+                                && std::fs::read_link(&candidate)?.as_os_str()
+                                    == std::ffi::OsStr::new("../locale.conf")
+                            {
+                                continue;
+                            }
                             return Err(io::Error::new(
                                 io::ErrorKind::InvalidInput,
                                 format!(
@@ -2488,11 +2699,14 @@ where
                 }
 
                 let locale = format!("LANG={}\n", localization.locale());
+                if let Some(zone) = localization.timezone() {
+                    self.file_writer.write_timezone(root, zone)?;
+                }
                 let keyboard = format!("XKBLAYOUT=\"{}\"\n", localization.keyboard_layout());
 
                 self.file_writer.write_localization(
                     root,
-                    std::path::Path::new("etc/default/locale"),
+                    std::path::Path::new("etc/locale.conf"),
                     locale.as_bytes(),
                 )?;
                 self.file_writer.write_localization(
@@ -2528,6 +2742,24 @@ where
                 copy_directory_contents(&self.runtime_payload_directory, root)
             }
             InstallationOperation::EnableFirstBoot { root } => {
+                if root == &self.target_root {
+                    prepare_ssh_defaults(root, false)?;
+                    prepare_host_firewall(root, self.ssh_enabled)?;
+                    self.runner.status(
+                        Command::new("systemctl")
+                            .arg(format!("--root={}", root.display()))
+                            .arg("enable")
+                            .arg("daia-firewall.service"),
+                    )?;
+                    if self.ssh_enabled {
+                        self.runner.status(Command::new("ssh-keygen").arg("-A").arg("-f").arg(root))?;
+                        for action in ["unmask", "enable"] {
+                            self.runner.status(Command::new("systemctl")
+                                .arg(format!("--root={}", root.display()))
+                                .arg(action).arg("ssh.service"))?;
+                        }
+                    }
+                }
                 let wants_directory = root.join("etc/systemd/system/multi-user.target.wants");
                 let service_link = wants_directory.join("daia-firstboot.service");
 
@@ -4235,6 +4467,114 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn firewall_policy_is_repeatable_and_protects_existing_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir(root.join("etc")).unwrap();
+
+        super::prepare_host_firewall(root, false).unwrap();
+        super::prepare_host_firewall(root, false).unwrap();
+
+        let path = root.join("etc/daia-host.nft");
+        let original = std::fs::read(&path).unwrap();
+
+        assert!(super::prepare_host_firewall(root, true).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        std::fs::write(&path, b"custom policy").unwrap();
+        assert!(super::prepare_host_firewall(root, false).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"custom policy");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn firewall_policy_rejects_symlinks_and_unsafe_roots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let outside = root.join("outside");
+        std::fs::write(&outside, b"unchanged").unwrap();
+        std::fs::create_dir(root.join("etc")).unwrap();
+
+        std::os::unix::fs::symlink(
+            &outside,
+            root.join("etc/daia-host.nft"),
+        ).unwrap();
+
+        assert!(super::prepare_host_firewall(root, false).is_err());
+        assert_eq!(std::fs::read(&outside).unwrap(), b"unchanged");
+
+        assert!(super::prepare_host_firewall(
+            std::path::Path::new("/"), false,
+        ).is_err());
+
+        assert!(super::prepare_host_firewall(
+            std::path::Path::new("relative"), false,
+        ).is_err());
+
+        let other = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(
+            root.join("etc"), other.path().join("etc"),
+        ).unwrap();
+
+        assert!(super::prepare_host_firewall(other.path(), true).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ssh_policy_is_opt_in() {
+        for enabled in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().to_owned();
+            let units = root.join("etc/systemd/system");
+            std::fs::create_dir_all(&units).unwrap();
+            std::fs::create_dir_all(root.join("etc/ssh")).unwrap();
+            let key = root.join("etc/ssh/ssh_host_ed25519_key");
+            std::fs::write(&key, b"fixture").unwrap();
+            super::prepare_ssh_defaults(&root, true).unwrap();
+            let mut ex = SystemInstallationOperationExecutor::with_dependencies(
+                RecordingCommandRunner::default(),
+            );
+            ex.target_root = root.clone();
+            assert!(!ex.ssh_enabled);
+            ex.set_ssh_enabled(enabled);
+            ex.execute_operation(&InstallationOperation::EnableFirstBoot { root: root.clone() }).unwrap();
+            assert!(!key.exists());
+
+            let policy = std::fs::read_to_string(
+                root.join("etc/daia-host.nft"),
+            ).unwrap();
+
+            assert!(policy.contains("policy drop;"));
+            assert!(policy.contains("@ollama_peers"));
+            assert_eq!(
+                policy.matches("tcp dport 22 accept").count(),
+                usize::from(enabled),
+            );
+            assert!(!policy.contains("# DAIA_SSH_POLICY"));
+            assert!(!policy.contains("flush ruleset"));
+            for unit in ["ssh.service", "ssh.socket"] {
+                assert_eq!(std::fs::read_link(units.join(unit)).unwrap(), PathBuf::from("/dev/null"));
+            }
+            let commands = ex.runner.commands;
+            assert!(!commands.is_empty());
+            assert_eq!(commands[0][0], "systemctl");
+            assert_eq!(commands[0][1], format!("--root={}", root.display()));
+            assert_eq!(commands[0][2], "enable");
+            assert_eq!(commands[0][3], "daia-firewall.service");
+            let calls = &commands[1..];
+            if enabled {
+                assert_eq!(calls.len(), 3);
+                assert_eq!(calls[0][0], "ssh-keygen");
+                assert_eq!(calls[1][2], "unmask");
+                assert_eq!(calls[2][2], "enable");
+                assert_eq!(calls[2][3], "ssh.service");
+            } else {
+                assert!(calls.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn system_executor_enables_first_boot_service() {
         let temporary_directory =
             tempfile::tempdir().expect("temporary directory should be created");
@@ -5500,7 +5840,7 @@ mod tests {
             executor.file_writer.writes,
             vec![
                 (
-                    PathBuf::from("/target/etc/default/locale"),
+                    PathBuf::from("/target/etc/locale.conf"),
                     b"LANG=hi_IN.UTF-8\n".to_vec(),
                 ),
                 (
@@ -5603,6 +5943,75 @@ mod tests {
     }
 
     #[test]
+    fn localization_timezone_installs_selected_zone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("target");
+        std::fs::create_dir_all(root.join("etc/default")).unwrap();
+        std::fs::create_dir_all(root.join("usr/share/zoneinfo/Asia")).unwrap();
+        std::fs::write(root.join("usr/share/zoneinfo/Asia/Kolkata"), b"TZif2").unwrap();
+        let outside = tmp.path().join("outside");
+        std::fs::write(&outside, b"safe").unwrap();
+        let local = root.join("etc/localtime");
+        std::os::unix::fs::symlink(&outside, &local).unwrap();
+        let mut exec = SystemInstallationOperationExecutor::with_all_dependencies(
+            RecordingCommandRunner::default(), super::SystemInstallationFileWriter,
+        );
+        exec.target_root = root.clone();
+        exec.execute_operation(&InstallationOperation::ConfigureLocalization {
+            root,
+            localization: model::LocalizationConfiguration::new("en", "IN", "en_IN.UTF-8", "us")
+                .with_timezone("Asia/Kolkata").unwrap(),
+        }).unwrap();
+        assert_eq!(std::fs::read_link(&local).unwrap(), PathBuf::from("../usr/share/zoneinfo/Asia/Kolkata"));
+        assert_eq!(std::fs::read(&local).unwrap(), b"TZif2");
+        assert_eq!(std::fs::read(&outside).unwrap(), b"safe");
+    }
+
+    #[test]
+    fn localization_timezone_rejects_invalid_targets() {
+        use super::InstallationFileWriter;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("target");
+        let db = root.join("usr/share/zoneinfo");
+        std::fs::create_dir_all(&db).unwrap();
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        let local = root.join("etc/localtime");
+        std::fs::write(&local, b"old").unwrap();
+        std::fs::write(db.join("Bad"), b"junk").unwrap();
+        let outside = tmp.path().join("outside");
+        std::fs::write(&outside, b"TZif2").unwrap();
+        std::os::unix::fs::symlink(&outside, db.join("Escape")).unwrap();
+        let mut writer = super::SystemInstallationFileWriter;
+        for zone in ["Missing", "Bad", "Escape", "../UTC", "/etc/passwd"] {
+            assert!(writer.write_timezone(&root, zone).is_err());
+            assert_eq!(std::fs::read(&local).unwrap(), b"old");
+        }
+    }
+
+    #[test]
+    fn localization_accepts_debian_compatibility_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("target");
+        std::fs::create_dir_all(root.join("etc/default")).unwrap();
+        let alias = root.join("etc/default/locale");
+        std::os::unix::fs::symlink("../locale.conf", &alias).unwrap();
+        let mut executor = SystemInstallationOperationExecutor::with_all_dependencies(
+            RecordingCommandRunner::default(),
+            super::SystemInstallationFileWriter,
+        );
+        executor.target_root = root.clone();
+        executor
+            .execute_operation(&InstallationOperation::ConfigureLocalization {
+                root: root.clone(),
+                localization: model::LocalizationConfiguration::new("en", "IN", "en_IN.UTF-8", "us"),
+            })
+            .unwrap();
+        assert_eq!(std::fs::read_link(&alias).unwrap(), PathBuf::from("../locale.conf"));
+        assert_eq!(std::fs::read_to_string(&alias).unwrap(), "LANG=en_IN.UTF-8\n");
+        assert!(root.join("etc/default/keyboard").is_file());
+    }
+
+    #[test]
     fn production_localization_writer_writes_inside_target() {
         let temporary = tempfile::tempdir().expect("temporary directory");
         let root = temporary.path().join("target");
@@ -5612,13 +6021,13 @@ mod tests {
         writer
             .write_localization(
                 &root,
-                std::path::Path::new("etc/default/locale"),
+                std::path::Path::new("etc/locale.conf"),
                 b"LANG=en_US.UTF-8\n",
             )
             .expect("secure locale write");
 
         assert_eq!(
-            std::fs::read(root.join("etc/default/locale")).expect("read installed locale"),
+            std::fs::read(root.join("etc/locale.conf")).expect("read installed locale"),
             b"LANG=en_US.UTF-8\n"
         );
     }
@@ -5633,14 +6042,14 @@ mod tests {
 
         let outside = temporary.path().join("outside");
         std::fs::write(&outside, b"original").expect("create outside file");
-        symlink(&outside, root.join("etc/default/locale")).expect("create destination symlink");
+        symlink(&outside, root.join("etc/locale.conf")).expect("create destination symlink");
 
         let mut writer = super::SystemInstallationFileWriter;
         assert!(
             writer
                 .write_localization(
                     &root,
-                    std::path::Path::new("etc/default/locale"),
+                    std::path::Path::new("etc/locale.conf"),
                     b"changed",
                 )
                 .is_err(),
@@ -5660,24 +6069,24 @@ mod tests {
         let temporary = tempfile::tempdir().expect("temporary directory");
         let root = temporary.path().join("target");
         let outside_directory = temporary.path().join("outside");
-        std::fs::create_dir_all(root.join("etc")).expect("create target etc");
+        std::fs::create_dir_all(&root).expect("create target etc");
         std::fs::create_dir_all(&outside_directory).expect("create outside directory");
 
-        symlink(&outside_directory, root.join("etc/default")).expect("create parent symlink");
+        symlink(&outside_directory, root.join("etc")).expect("create parent symlink");
 
         let mut writer = super::SystemInstallationFileWriter;
         assert!(
             writer
                 .write_localization(
                     &root,
-                    std::path::Path::new("etc/default/locale"),
+                    std::path::Path::new("etc/locale.conf"),
                     b"changed",
                 )
                 .is_err(),
             "symlinked parent must be rejected"
         );
 
-        assert!(!outside_directory.join("locale").exists());
+        assert!(!outside_directory.join("locale.conf").exists());
     }
 
     #[test]
@@ -5685,25 +6094,25 @@ mod tests {
         let temporary = tempfile::tempdir().expect("temporary directory");
         let root = temporary.path().join("target");
 
-        std::fs::create_dir_all(root.join("etc/default/locale"))
+        std::fs::create_dir_all(root.join("etc/locale.conf"))
             .expect("create directory at locale destination");
 
         let mut writer = super::SystemInstallationFileWriter;
         let result = writer.write_localization(
             &root,
-            std::path::Path::new("etc/default/locale"),
+            std::path::Path::new("etc/locale.conf"),
             b"LANG=en_US.UTF-8\n",
         );
 
         assert!(result.is_err(), "directory destination must be rejected");
-        assert!(root.join("etc/default/locale").is_dir());
+        assert!(root.join("etc/locale.conf").is_dir());
     }
 
     #[test]
     fn production_localization_writer_replaces_existing_file() {
         let temporary = tempfile::tempdir().expect("temporary directory");
         let root = temporary.path().join("target");
-        let destination = root.join("etc/default/locale");
+        let destination = root.join("etc/locale.conf");
 
         std::fs::create_dir_all(destination.parent().expect("parent directory"))
             .expect("create target directories");
@@ -5713,7 +6122,7 @@ mod tests {
         writer
             .write_localization(
                 &root,
-                std::path::Path::new("etc/default/locale"),
+                std::path::Path::new("etc/locale.conf"),
                 b"LANG=en_US.UTF-8\n",
             )
             .expect("replace existing locale");
@@ -5730,7 +6139,7 @@ mod tests {
 
         let temporary = tempfile::tempdir().expect("temporary directory");
         let root = temporary.path().join("target");
-        let destination = root.join("etc/default/locale");
+        let destination = root.join("etc/locale.conf");
 
         std::fs::create_dir_all(destination.parent().expect("parent directory"))
             .expect("create target directories");
@@ -5742,7 +6151,7 @@ mod tests {
         writer
             .write_localization(
                 &root,
-                std::path::Path::new("etc/default/locale"),
+                std::path::Path::new("etc/locale.conf"),
                 b"LANG=en_US.UTF-8\n",
             )
             .expect("replace locale");
@@ -5771,7 +6180,7 @@ mod tests {
     fn production_localization_writer_preserves_external_hardlink() {
         let temporary = tempfile::tempdir().expect("temporary directory");
         let root = temporary.path().join("target");
-        let destination = root.join("etc/default/locale");
+        let destination = root.join("etc/locale.conf");
         let external = temporary.path().join("external-locale");
 
         std::fs::create_dir_all(destination.parent().expect("parent"))
@@ -5783,7 +6192,7 @@ mod tests {
         writer
             .write_localization(
                 &root,
-                std::path::Path::new("etc/default/locale"),
+                std::path::Path::new("etc/locale.conf"),
                 b"LANG=en_US.UTF-8\n",
             )
             .expect("replace localization file");
@@ -6875,6 +7284,7 @@ mod tests {
                     runtime_payload_directory: executor.runtime_payload_directory,
                     imported_content: executor.imported_content,
                     root_password: executor.root_password,
+                    ssh_enabled: false,
                     administrator_password: executor.administrator_password,
                 };
 

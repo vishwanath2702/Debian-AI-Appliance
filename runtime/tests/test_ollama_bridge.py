@@ -50,7 +50,7 @@ def fixture():
     return network, webui
 
 
-def run_case(network=None, webui=None, tika=True, verify=True):
+def run_case(network=None, webui=None, tika=True, verify=True, register=False):
     baseline_network, baseline_webui = fixture()
     network = baseline_network if network is None else network
     webui = baseline_webui if webui is None else webui
@@ -79,10 +79,35 @@ def run_case(network=None, webui=None, tika=True, verify=True):
     with patch.object(module.os, "geteuid", return_value=0), \
          patch.object(module, "docker_json", side_effect=docker_json), \
          patch.object(module, "command", side_effect=command):
+        if register:
+            return module.update_peer(True)
         return module.trusted_endpoint()
 
 
 class OllamaBridgeTests(unittest.TestCase):
+    def test_peer_lifecycle(self):
+        with patch.object(module.subprocess, "run") as run:
+            run_case(register=True)
+            self.assertEqual(run.call_count, 2)
+            batch = run.call_args.kwargs["input"]
+            self.assertIn('"br-dddddddddddd" . 172.25.0.4 . 172.25.0.1', batch)
+            self.assertEqual(run.call_args.args[0], ["/usr/sbin/nft", "-f", "-"])
+            with patch.object(module.os, "geteuid", return_value=0):
+                module.update_peer(False)
+            self.assertEqual(run.call_args.kwargs["input"],
+                             "flush set inet daia_host ollama_peers\n")
+
+    def test_peer_rejection(self):
+        network, _ = fixture()
+        network["Options"] = {"com.docker.network.bridge.name": "eth0"}
+        for args in ({"verify": False}, {"network": network}):
+            with patch.object(module.subprocess, "run") as run:
+                with self.assertRaises(PermissionError):
+                    run_case(register=True, **args)
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(run.call_args.kwargs["input"],
+                                 "flush set inet daia_host ollama_peers\n")
+
     def test_dynamic_gateway_and_webui_ip(self):
         self.assertEqual(
             run_case(), ("172.25.0.1", "172.25.0.4")

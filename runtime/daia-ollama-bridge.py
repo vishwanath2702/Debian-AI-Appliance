@@ -80,7 +80,7 @@ def trusted_gateway():
     return network, subnet, gateway
 
 
-def trusted_endpoint():
+def trusted_endpoint(*, peer=False):
     network, subnet, gateway = trusted_gateway()
 
     webui = docker_json(["container", "inspect", WEBUI])
@@ -134,7 +134,36 @@ def trusted_endpoint():
     ) != cid + chr(10):
         raise PermissionError("WebUI runtime verification failed")
 
+    if peer:
+        return str(gateway), str(address), network
     return str(gateway), str(address)
+
+
+
+def update_peer(enable):
+    if os.geteuid() != 0:
+        raise PermissionError("root required")
+    nft = ["/usr/sbin/nft", "-f", "-"]
+    clear = "flush set inet daia_host ollama_peers\n"
+
+    def apply(batch):
+        subprocess.run(nft, input=batch, text=True, check=True, timeout=10)
+
+    apply(clear)
+    if enable:
+        gateway, address, network = trusted_endpoint(peer=True)
+        identity = network.get("Id")
+        if not isinstance(identity, str) or not IDENTITY.fullmatch(identity):
+            raise PermissionError("Invalid bridge ID")
+        interface = "br-" + identity[:12]
+        options = network.get("Options") or {}
+        key = "com.docker.network.bridge.name"
+        if not isinstance(options, dict) or options.get(key, interface) != interface:
+            raise PermissionError("Unexpected bridge interface")
+        source = ipaddress.IPv4Address(address)
+        target = ipaddress.IPv4Address(gateway)
+        apply(clear + 'add element inet daia_host ollama_peers '
+              + f'{{ "{interface}" . {source} . {target} }}\n')
 
 
 class Relay(socketserver.BaseRequestHandler):
@@ -198,7 +227,11 @@ if __name__ == "__main__":
     if len(sys.argv) == 2 and sys.argv[1] == "--gateway":
         _, _, gateway = trusted_gateway()
         print(gateway)
+    elif sys.argv[1:] == ["--authorize-peer"]:
+        update_peer(True)
+    elif sys.argv[1:] == ["--revoke-peer"]:
+        update_peer(False)
     elif len(sys.argv) == 1:
         main()
     else:
-        raise SystemExit("Usage: daia-ollama-bridge.py [--gateway]")
+        raise SystemExit("Usage: daia-ollama-bridge.py [--gateway|--authorize-peer|--revoke-peer]")

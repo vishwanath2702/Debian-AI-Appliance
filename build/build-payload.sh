@@ -1044,6 +1044,24 @@ stage_runtime()
     record_staged_component \
         "PostgreSQL pgvector systemd service staged without activation."
 
+    # Package the host firewall and its verified peer lifecycle.
+    local firewall_unit
+    for firewall_unit in daia-firewall.service daia-ollama-peer.service; do
+        if [[ ! -f "$DAIA_RUNTIME_SOURCE/services/$firewall_unit" ]] ||
+           [[ -L "$DAIA_RUNTIME_SOURCE/services/$firewall_unit" ]]; then
+            log_error "Required firewall service is missing or unsafe: $firewall_unit"
+            return 1
+        fi
+
+        stage_build_file \
+            "$DAIA_RUNTIME_SOURCE/services/$firewall_unit" \
+            "$DAIA_SYSTEMD_TARGET/$firewall_unit" \
+            0644 || return 1
+    done
+
+    record_staged_component \
+        "DAIA firewall and peer services staged without activation."
+
     # Install the private Ollama bridge unit without activation.
     if [[ ! -f "$DAIA_RUNTIME_SOURCE/services/daia-ollama-bridge.service" ]] ||
        [[ -L "$DAIA_RUNTIME_SOURCE/services/daia-ollama-bridge.service" ]]; then
