@@ -3,9 +3,16 @@
 Pragna is a Debian-based, local-first AI workstation appliance
 built using Loom.
 
-This document describes the intended software architecture.
-Availability in a build does not necessarily mean that the
-component has passed physical laptop integration testing.
+This document describes the software declared by Loom at
+revision [`2ea29142`](https://github.com/vishwanath2702/Debian-AI-Appliance/commit/2ea291421c36253153636f2fc92048634608eae4).
+It covers the desktop, installation process, local AI services,
+document retrieval and network controls.
+
+The published source has passed automated regression and isolated
+firewall testing. Physical validation of this revision remains pending.
+
+See the [engineering census](../project-census.md) for measurements
+and verification results.
 
 ## Operating system and desktop
 
@@ -40,6 +47,40 @@ and use of backports depend on the build configuration.
 SDDM is the graphical login manager used with KDE Plasma.
 It presents the login screen and starts the selected desktop
 session.
+
+### Time synchronization and localization
+
+Pragna includes `systemd-timesyncd` for network time synchronization,
+`tzdata` for timezone definitions and `locales-all` for locale data.
+
+The installer supports timezone selection and writes the selected
+timezone into the installed system. Locale configuration uses
+`/etc/locale.conf`. The installer includes `Asia/Kolkata` as the
+timezone choice associated with India.
+
+### Memory management
+
+`systemd-zram-generator` supplies support for compressed swap in RAM.
+The target configuration and actual swap capacity should be checked
+after installation on the laptop.
+
+### Intel hardware support
+
+The desktop manifest includes `intel-microcode`,
+`firmware-intel-graphics` and `firmware-iwlwifi` for supported Intel
+processors, integrated graphics and wireless adapters.
+
+### Audio and Bluetooth
+
+PipeWire and WirePlumber manage desktop audio. BlueZ and BlueDevil
+provide Bluetooth integration, including support for compatible
+audio devices.
+
+### AppArmor
+
+The manifest includes AppArmor and its administration utilities.
+Profile availability and enforcement must be checked on the
+installed appliance.
 
 ## Appliance construction and installation
 
@@ -82,6 +123,25 @@ appliance identity, configuration, and other installation inputs.
 The installation engine plans and executes the work needed
 to install the selected appliance. Its implementation and
 verification are separate from the terminal interface.
+
+### Host dependency provisioning
+
+The laptop build starts with `bash builder.sh build laptop`.
+Loom checks the build host and provisions declared prerequisites
+before acquiring Debian evidence and appliance payloads.
+
+Host dependencies include `mmdebstrap` and `python3-yaml`.
+These support filesystem construction and YAML-based artifact
+management on the development machine.
+
+### Installation choices
+
+The installer collects localization, appliance identity,
+administrator credentials, profile, content and storage choices.
+The review screen presents the configuration before installation.
+
+Remote SSH access is an explicit installer choice and is disabled
+by default.
 
 ## Local AI and model management
 
@@ -136,6 +196,24 @@ nomic-embed-text is an embedding model supplied as an offline
 Ollama artifact. It converts text into numerical representations
 that can be compared during semantic document retrieval.
 
+### Embedding configuration
+
+When the embedding-model feature is enabled, new Open WebUI
+installations receive the following defaults.
+
+| Setting | Value |
+|---|---|
+| Embedding engine | `ollama` |
+| Embedding model | `nomic-embed-text:latest` |
+| Ollama endpoint | Verified internal bridge gateway |
+| Vector storage | `pgvector` |
+| Document extraction, when enabled | Apache Tika |
+
+Open WebUI retains persistent configuration. Existing application
+databases can therefore retain earlier administrator selections.
+Document retrieval quality and indexing behaviour require separate
+calibration against representative documents.
+
 ### SearXNG
 SearXNG is a metasearch engine that gathers web-search results
 from search providers. Pragna uses it for web-search capability
@@ -174,6 +252,60 @@ and required dependencies before restoring managed RAG
 services. Their purpose is to recover safely without blindly
 trusting arbitrary containers.
 
+## Host security and network access
+
+### OpenSSH
+
+The live image masks SSH service and socket activation and removes
+image-time host keys. The installer generates host keys and enables
+the SSH service when the user selects remote access.
+
+### nftables host firewall
+
+`daia-firewall.service` loads `/etc/daia-host.nft` during startup.
+The dedicated `inet daia_host` table applies a default-drop policy
+to incoming IPv4 and IPv6 traffic.
+
+| Traffic | Installation policy |
+|---|---|
+| Loopback | Allow |
+| Established and related connections | Allow |
+| DHCP replies | Allow |
+| ICMP and ICMPv6 | Allow |
+| New SSH connections on TCP 22 | Allow when selected |
+| External access to TCP 3000 | Block by default |
+| New Ollama bridge connections | Require an authorized peer |
+| Docker forwarding and NAT | Managed separately by Docker |
+
+Policy reloads refresh the dedicated input chain and preserve
+registered Ollama peers. The service avoids a global ruleset flush.
+
+### Private Ollama bridge
+
+Open WebUI communicates with host Ollama through a dedicated
+bridge on the internal RAG network. The bridge verifies managed
+network membership and container identity.
+
+`daia-ollama-peer.service` registers the verified bridge interface,
+Open WebUI source address and gateway address with nftables.
+Its cleanup operation revokes authorization for new connections.
+
+The relay keeps its restricted socket-family configuration.
+Firewall registration runs through the separate peer service.
+
+### Service endpoints
+
+| Component | Intended access |
+|---|---|
+| Open WebUI | `http://localhost:3000` |
+| Host Ollama | Loopback TCP 11434 |
+| Apache Tika | `http://daia-tika:9998` internally |
+| SearXNG | `http://daia-searxng:8080` internally |
+| PostgreSQL and pgvector | Managed internal network |
+
+The firewall controls host input. Container publication and Docker
+forwarding require their own verification on the installed appliance.
+
 ## How the software works together
 
 For local AI conversations, Open WebUI provides the interface
@@ -194,7 +326,7 @@ Docker, and systemd provide its operating environment.
 ## Declared versions and verification
 
 The Pragna configuration declares Debian 13 on amd64 with KDE,
-Open WebUI `v0.13.0-slim`, pgvector `pg17`, Apache Tika
+Open WebUI `v0.13.5-slim`, pgvector `pg17`, Apache Tika
 `3.3.3.0`, a pinned SearXNG image, and an offline
 nomic-embed-text artifact.
 
@@ -235,32 +367,43 @@ target appliance.
 
 ## Implementation and validation status
 
-The current development checkpoint includes:
+### December 22, 2026 — Published source checkpoint
 
-- Debian-based ISO and Rust installer infrastructure.
-- KDE desktop and network-management integration.
-- Ollama and model-management integration work.
-- Offline payload staging for PostgreSQL/pgvector,
-  Apache Tika and Open WebUI.
-- Guarded service provisioning and recovery logic.
+The desktop manifest declares 76 direct package entries.
+The resulting installed package count also depends on Debian's
+dependency resolution.
 
-The Tika lifecycle correction was verified by 38 targeted
-regression tests and committed as `90d8b5ef`.
+| Verification | Result |
+|---|---:|
+| Rust tests passed | 1,776 |
+| Python runtime tests passed | 1,892 |
+| Python build tests passed | 445 |
+| Total regression tests passed | 4,113 |
+| Ignored or skipped tests | 39 |
+| Explicitly deferred systemd integration test | 1 |
+| Separate isolated TCP packet tests passed | 17 |
+
+The Python suites ran in separate module processes. Build testing
+used the compiled artifact planner and an isolated PyYAML package.
+The firewall tests used isolated network namespaces and controlled
+container identity fixtures.
 
 ### Physical laptop validation pending
 
-The next Pragna ISO must be installed and checked for:
+The next Pragna installation should verify the following.
 
-1. UEFI and Legacy BIOS boot behavior.
-2. Desktop, networking and hardware support.
-3. PostgreSQL 17 and pgvector initialization.
-4. Apache Tika startup and availability.
-5. Open WebUI accessibility at `http://localhost:3000`.
-6. Ollama model inference.
-7. End-to-end document ingestion and vector retrieval.
-8. Persistence and recovery behavior.
+1. UEFI boot, installation and reboot.
+2. Desktop login, keyboard, locale, timezone and clock synchronization.
+3. Intel firmware, microcode, Wi-Fi, Bluetooth, audio and camera.
+4. ZRAM activation and AppArmor enforcement.
+5. Firewall startup, optional SSH and Docker network isolation.
+6. Open WebUI and local Ollama inference.
+7. PostgreSQL, pgvector and Apache Tika availability.
+8. Nomic embedding generation, indexing and document retrieval.
+9. SearXNG search and internal service connectivity.
+10. Model import, benchmarking, persistence and recovery after reboot.
 
-Passing source-level tests does not replace these checks.
+Legacy BIOS boot requires separate validation on compatible hardware.
 
 ## Project
 

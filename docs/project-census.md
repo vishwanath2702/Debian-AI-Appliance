@@ -1,8 +1,11 @@
 # Pragna — Engineering Census
 
-This document retains the November 18 and November 23, 2026
-engineering census records. Earlier dated census snapshots have
-been retired from this document; Git history preserves them.
+This document preserves dated engineering measurements for Pragna
+and Loom. It includes the November 18, November 23, November 24
+and December 22, 2026 checkpoints.
+
+See the [Pragna software stack](pragna/software-stack.md) for
+component descriptions and installation behaviour.
 
 ## November 18, 2026 — Engineering census
 
@@ -192,3 +195,125 @@ code changes without a like-for-like recount.
 
 **Verification:** Step 1423 PASS; skipped files: 0.
 No ISO build, source edit, commit, or push was performed by the census scan.
+
+## December 22, 2026 — Pragna engineering census
+
+**Measurement timestamp (IST)** `2026-12-22T21:49:52+05:30`
+
+**Measured Git revision** [`2ea29142`](https://github.com/vishwanath2702/Debian-AI-Appliance/commit/2ea291421c36253153636f2fc92048634608eae4)
+
+**Branch** `master`
+
+**Measurement step** `0177-A`
+
+This census measures the published source revision before the
+documentation update and the next ISO build.
+
+### Repository measurements
+
+| Metric | Measurement |
+|---|---:|
+| Tracked Git files | 602 |
+| Selected source/configuration files | 550 |
+| Total physical lines | 200,672 |
+| Nonblank lines | 163,992 |
+| Blank lines | 36,680 |
+| Python functions | 3,774 |
+| Rust functions | 3,562 |
+| Shell functions | 262 |
+| Python test definitions | 2,385 |
+| Rust test attributes | 1,784 |
+| Test-related files | 248 |
+| Commits reachable from measured revision | 872 |
+| Direct desktop package entries | 76 |
+
+### Language and configuration breakdown
+
+| Type | Files | Physical lines | Nonblank lines |
+|---|---:|---:|---:|
+| Python | 316 | 79,363 | 65,922 |
+| Rust | 103 | 78,183 | 65,655 |
+| Markdown | 39 | 26,688 | 18,312 |
+| Shell | 45 | 13,974 | 11,745 |
+| JSON | 9 | 1,598 | 1,598 |
+| TOML | 14 | 264 | 223 |
+| Systemd | 10 | 222 | 205 |
+| YAML | 12 | 182 | 168 |
+| JavaScript | 1 | 172 | 148 |
+| nftables | 1 | 26 | 16 |
+| **Total** | **550** | **200,672** | **163,992** |
+
+### Release checkpoint
+
+The December 22 publication introduced changes across 15 files,
+with 906 insertions and 42 deletions relative to its parent
+revision `6cd0e0e3`.
+
+- Ollama-backed Nomic embedding defaults.
+- Installer timezone and locale configuration.
+- Network time synchronization and compressed swap support.
+- Intel graphics firmware and processor microcode.
+- AppArmor packages and a dedicated host firewall.
+- Installer-controlled SSH access.
+- Verified Ollama peer authorization and cleanup.
+
+### Automated regression evidence
+
+| Suite | Passed | Failed | Ignored or skipped |
+|---|---:|---:|---:|
+| Rust workspace | 1,776 | 0 | 4 |
+| Python runtime | 1,892 | 0 | 29 |
+| Python build | 445 | 0 | 6 |
+| **Total** | **4,113** | **0** | **39** |
+
+One additional Model Exporter integration test was explicitly
+deferred because it requires a systemd-managed state directory.
+
+The runtime and build suites used isolated Python module processes.
+The build regression used an isolated PyYAML extraction and a
+compiled artifact planner.
+
+Step 0173C-G separately passed 17 TCP packet tests covering
+IPv4, IPv6, localhost, SSH selection, Open WebUI access controls,
+Ollama authorization, policy reload and peer revocation.
+
+### Declared offline artifacts
+
+| Component | Source archive | SHA-256 prefix |
+|---|---|---|
+| open-webui | `open-webui-v0.13.5-slim.tar` | `223f152d7ffc929f` |
+| pgvector | `pgvector-pg17.tar` | `18cbe7c5ea56792b` |
+| tika | `tika-3.3.3.0.tar` | `888715bf884c6963` |
+| searxng | `searxng-amd64.tar` | `5e28f09101e87924` |
+| nomic-embed-text | `nomic-embed-text-ollama.tar` | `c7c5ab21092400fe` |
+
+The prefixes above come from the published artifact manifests.
+This census does not establish local archive availability or
+independently verify archive contents.
+
+### Measurement methodology
+
+The scanner reads Git objects at the measured revision. It excludes
+untracked files, symlinks and working-tree changes. The count of
+tracked Git files includes all blob entries. The language tables
+use regular files with the following selected extensions.
+
+`.js, .json, .md, .nft, .py, .rs, .service, .sh, .socket, .target, .timer, .toml, .yaml, .yml`
+
+Physical line counts include comments and blank lines.
+Function and test counts use regular-expression approximations.
+Test-related files are identified by test directories and naming
+conventions. Git history is counted from the measured revision.
+
+- Symlink entries excluded from language totals: 0
+- Shallow repository: false
+
+The December scanner includes nftables and additional systemd
+file types. Historical November measurements remain unchanged.
+A like-for-like recount is required for exact growth comparisons.
+
+### Deployment status
+
+Source publication and automated verification are complete for
+this checkpoint. The next ISO build and physical appliance
+verification remain pending.
