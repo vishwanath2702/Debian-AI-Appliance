@@ -4,12 +4,13 @@ Pragna is a Debian-based, local-first AI workstation appliance
 built using Loom.
 
 This document describes the software declared by Loom at
-revision [`2ea29142`](https://github.com/vishwanath2702/Debian-AI-Appliance/commit/2ea291421c36253153636f2fc92048634608eae4).
+revision [`9e77cbe3`](https://github.com/vishwanath2702/Debian-AI-Appliance/commit/9e77cbe343e93c2da39a3bcf98ac6f4a4aaae2f8).
 It covers the desktop, installation process, local AI services,
 document retrieval and network controls.
 
-The published source has passed automated regression and isolated
-firewall testing. Physical validation of this revision remains pending.
+The December 23 revision passed targeted registry and engine
+regression testing. ISO generation and physical validation of the
+updated document suite remain pending.
 
 See the [engineering census](../project-census.md) for measurements
 and verification results.
@@ -25,6 +26,34 @@ and compatibility foundation for the appliance.
 KDE Plasma provides Pragna's graphical desktop. It gives users
 windows, application launchers, system settings, and a familiar
 environment for everyday computing and AI applications.
+
+### Offline document readers and editors
+
+Pragna includes desktop applications for reading, creating and
+editing documents without requiring a cloud account.
+
+| Application | Purpose |
+|---|---|
+| LibreOffice Writer | Word processing, including ODT and DOCX |
+| LibreOffice Calc | Spreadsheets, including ODS, XLSX and CSV |
+| LibreOffice Impress | Presentations, including ODP and PPTX |
+| LibreOffice Draw | Diagrams and basic PDF editing |
+| Okular | PDF reading, highlighting and annotation |
+| PDF Arranger | Merge, split, rotate and reorder PDF pages |
+| Kate | Plain text and source editing |
+
+LibreOffice includes KDE integration, English offline help and
+English spell-checking. Liberation, Carlito and Caladea provide
+alternatives for common document fonts. Noto, Kannada and
+Devanagari font packages extend multilingual document support.
+
+The desktop manifest does not configure these applications to
+start automatically. Complex Microsoft Office formatting,
+macros and PDF editing may require separate compatibility checks.
+
+Desktop editing and document retrieval serve different purposes.
+Users can prepare files locally before submitting them to
+Open WebUI for extraction and retrieval.
 
 ### NetworkManager and Plasma NM
 NetworkManager manages wired and wireless network connections.
@@ -388,6 +417,31 @@ used the compiled artifact planner and an isolated PyYAML package.
 The firewall tests used isolated network namespaces and controlled
 container identity fixtures.
 
+### December 23, 2026 — Document suite and SSH preparation
+
+The desktop manifest declares 91 direct package entries, including
+15 additional document and font packages.
+
+The ISO workflow uses permission-aware filesystem operations to
+mask SSH activation and remove generated image host keys.
+The installed appliance retains its existing SSH opt-in policy.
+
+| Verification | Result |
+|---|---:|
+| Registry unit tests passed | 87 |
+| Engine unit tests passed | 905 |
+| Combined tests passed | 992 |
+| Failed tests | 0 |
+| Ignored engine tests | 4 |
+| Verified WhichLLM runtime files | 1,172 |
+
+The preceding SquashFS inspection confirmed both SSH masks,
+the absence of generated SSH host keys and the presence of both
+installer executables. That filesystem predates the document suite.
+
+The next ISO must verify the document packages, SSH policy and
+boot metadata together.
+
 ### Physical laptop validation pending
 
 The next Pragna installation should verify the following.
@@ -402,6 +456,8 @@ The next Pragna installation should verify the following.
 8. Nomic embedding generation, indexing and document retrieval.
 9. SearXNG search and internal service connectivity.
 10. Model import, benchmarking, persistence and recovery after reboot.
+11. Offline document opening, editing, saving and PDF annotation.
+12. Kannada and Devanagari rendering and office document compatibility.
 
 Legacy BIOS boot requires separate validation on compatible hardware.
 

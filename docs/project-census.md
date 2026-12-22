@@ -1,8 +1,8 @@
 # Pragna — Engineering Census
 
 This document preserves dated engineering measurements for Pragna
-and Loom. It includes the November 18, November 23, November 24
-and December 22, 2026 checkpoints.
+and Loom. It includes the November 18, November 23, November 24,
+December 22 and December 23, 2026 checkpoints.
 
 See the [Pragna software stack](pragna/software-stack.md) for
 component descriptions and installation behaviour.
@@ -317,3 +317,76 @@ A like-for-like recount is required for exact growth comparisons.
 Source publication and automated verification are complete for
 this checkpoint. The next ISO build and physical appliance
 verification remain pending.
+
+## December 23, 2026 — Document suite and ISO preparation checkpoint
+
+- Measured revision: [`9e77cbe3`](https://github.com/vishwanath2702/Debian-AI-Appliance/commit/9e77cbe343e93c2da39a3bcf98ac6f4a4aaae2f8)
+- Measurement time (UTC): `2026-12-22T19:02:40+00:00`
+- Scope: implementation commit before documentation publication.
+- Tracked Git blob entries: 602
+- Reachable Git commits: 876
+
+### Desktop package inventory
+
+| Measurement | December 22 | December 23 | Change |
+|---|---:|---:|---:|
+| Direct desktop package entries | 76 | 91 | +15 |
+
+The additional packages cover LibreOffice Writer, Calc, Impress
+and Draw, KDE integration, offline help, Okular, PDF Arranger,
+English spell-checking and document compatibility fonts,
+including Kannada and Devanagari support.
+
+### Dependency simulation
+
+| Measurement | Result |
+|---|---:|
+| Additional packages including dependencies | 143 |
+| Estimated download | 148.4 MiB |
+| Estimated gross installed size | 548.5 MiB |
+| Package removals | 0 |
+| Package upgrades | 0 |
+
+The simulation used the preserved Pragna filesystem package
+status and the development machine's available APT metadata,
+with recommended packages disabled. These estimates do not
+measure the final compressed ISO size or idle memory usage.
+
+### Regression verification
+
+| Suite | Passed | Failed | Ignored |
+|---|---:|---:|---:|
+| Registry | 87 | 0 | 0 |
+| Engine | 905 | 0 | 4 |
+| **Total** | **992** | **0** | **4** |
+
+These targeted results are recorded separately from the
+December 22 full regression checkpoint.
+
+### SSH and ISO preparation
+
+The ISO workflow now uses permission-aware filesystem helpers
+when masking SSH units and removing generated host keys.
+Five SSH regression tests were added.
+
+The previous SquashFS inspection verified both SSH masks,
+the absence of generated host keys and the presence of the
+installer binaries. WhichLLM provenance verification passed
+for all 1,172 runtime files.
+
+Final ISO packaging stopped because the development output
+directory was group-writable. Its permissions were corrected
+from 0775 to 0755 on the development host. This host adjustment
+is separate from the tracked source changes.
+
+### Measurement methodology
+
+Git inventory counts use git ls-tree and git rev-list against
+the implementation revision. Desktop entries are counted from
+the corresponding YAML manifest. Regression results use the
+Step 0180-H isolated test reports.
+
+### Deployment status
+
+The updated document suite awaits consolidated ISO generation,
+filesystem verification and physical laptop testing.
