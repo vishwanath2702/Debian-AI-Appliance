@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 import hashlib
 import logging
 import os
@@ -892,6 +893,48 @@ async def query_collection(
     return merge_and_sort_query_results(results, k=k)
 
 
+def daia_comparison(query, k):
+    marker = re.search(r'\b(?:compare|comparison|contrast)\b', query, re.I)
+    if not marker:
+        return []
+    scope = query[marker.end():]
+    scope = re.split(
+        r'(?i)\b(?:for each|if unavailable|if missing|do not|use only|cite|provide|return|include|show|report)\b'
+        r'|[.!?;](?=\s|$)', scope, maxsplit=1
+    )[0]
+    quoted = re.findall(r'["“]([^"”\n]{2,70})["”]', scope)
+    if len(quoted) >= 2:
+        names = quoted
+    else:
+        names = re.findall(r'\b[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){1,3}\b', scope)
+    names = list(dict.fromkeys(n.strip().casefold() for n in names if n.strip()))
+    return names if 2 <= len(names) <= min(4, k) else []
+
+
+def daia_balance(query, names, results, k):
+    fields = ('distances', 'documents', 'metadatas')
+    groups = []
+    for name, result in zip(names, results):
+        if not result:
+            return None
+        rows = zip(*(result[f][0] for f in fields))
+        pattern = r'(?<!\w)' + r'\s+'.join(map(re.escape, name.split())) + r'(?!\w)'
+        rows = [row for row in rows if re.search(pattern, row[1], re.I)]
+        if not rows:
+            return None
+        def priority(row):
+            labels = set(re.findall(r'\b[A-Z]{3,}\b', row[1]))
+            return sum(bool(re.search(r'\b'+label+r'\b', query, re.I)) for label in labels)
+        groups.append(sorted(rows, key=priority, reverse=True))
+    chosen = {}
+    for i in range(max(map(len, groups))):
+        for group in groups:
+            if i < len(group) and len(chosen) < k:
+                row = group[i]
+                chosen.setdefault(row[1], row)
+    return {f: [[row[i] for row in chosen.values()]] for i, f in enumerate(fields)}
+
+
 async def query_collection_with_hybrid_search(
     collection_names: list[str],
     queries: list[str],
@@ -921,6 +964,19 @@ async def query_collection_with_hybrid_search(
                 hybrid_bm25_weight=hybrid_bm25_weight,
             )
             return result
+
+        if (len(queries) == 1 and len(collection_names) == 1
+                and next(iter(collection_names)).startswith('file-') and hybrid_bm25_weight > 0
+                and _supports_native_hybrid_search()):
+            names = daia_comparison(queries[0], k)
+            if names:
+                try:
+                    parts = [await process_native_query(next(iter(collection_names)), n) for n in names]
+                    balanced = daia_balance(queries[0], names, parts, k)
+                    if balanced:
+                        return balanced
+                except Exception:
+                    log.debug('Comparison unavailable, using original hybrid query')
 
         native_task_results = await asyncio.gather(
             *[process_native_query(collection_name, query) for collection_name in collection_names for query in queries]
@@ -1184,6 +1240,7 @@ async def agenerate_ollama_batch_embeddings(
     key: str = '',
     prefix: str = None,
     user: UserModel = None,
+    session=None,
 ) -> list[list[float]]:
     log.debug('agenerate_ollama_batch_embeddings:model %s batch size: %s', model, len(texts))
     form_data = {'input': texts, 'model': model, 'truncate': True}
@@ -1194,9 +1251,9 @@ async def agenerate_ollama_batch_embeddings(
     if ENABLE_FORWARD_USER_INFO_HEADERS and user:
         headers = include_user_info_headers(headers, user)
 
-    async with aiohttp.ClientSession(
+    async with (nullcontext(session) if session is not None else aiohttp.ClientSession(
         trust_env=True, timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT)
-    ) as session:
+    )) as session:
         async with session.post(
             f'{url}/api/embed',
             headers=headers,
@@ -1250,18 +1307,27 @@ def get_embedding_function(
 
         return async_embedding_function
     elif embedding_engine in ['ollama', 'openai', 'azure_openai']:
-        embedding_function = lambda query, prefix=None, user=None: generate_embeddings(
-            engine=embedding_engine,
-            model=embedding_model,
-            text=query,
-            prefix=prefix,
-            url=url,
-            key=key,
-            user=user,
-            azure_api_version=azure_api_version,
-        )
-
         async def async_embedding_function(query, prefix=None, user=None):
+            if embedding_engine == 'ollama' and isinstance(query, list) and len(query) > embedding_batch_size:
+                async with aiohttp.ClientSession(
+                    trust_env=True, timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT),
+                    cookie_jar=aiohttp.DummyCookieJar(),
+                ) as session:
+                    return await dispatch(query, prefix, user, session)
+            return await dispatch(query, prefix, user, None)
+
+        async def dispatch(query, prefix, user, session):
+            embedding_function = lambda query, prefix=None, user=None: generate_embeddings(
+                engine=embedding_engine, session=session,
+                model=embedding_model,
+                text=query,
+                prefix=prefix,
+                url=url,
+                key=key,
+                user=user,
+                azure_api_version=azure_api_version,
+            )
+
             if isinstance(query, list):
                 # Create batches
                 batches = [query[i : i + embedding_batch_size] for i in range(0, len(query), embedding_batch_size)]
@@ -1280,7 +1346,13 @@ def get_embedding_function(
                         tasks = [generate_batch_with_semaphore(batch) for batch in batches]
                     else:
                         tasks = [embedding_function(batch, prefix=prefix, user=user) for batch in batches]
-                    batch_results = await asyncio.gather(*tasks)
+                    pending = [asyncio.create_task(task) for task in tasks]
+                    try:
+                        batch_results = await asyncio.gather(*pending)
+                    finally:
+                        for task in pending:
+                            task.cancel()
+                        await asyncio.gather(*pending, return_exceptions=True)
                 else:
                     log.debug('generate_multiple_async: Processing %s batches sequentially', len(batches))
                     batch_results = []
@@ -1327,6 +1399,7 @@ async def generate_embeddings(
 
     if engine == 'ollama':
         embeddings = await agenerate_ollama_batch_embeddings(
+            session=kwargs.get('session'),
             **{
                 'model': model,
                 'texts': text if isinstance(text, list) else [text],

@@ -69,8 +69,8 @@ class Relay(socketserver.BaseRequestHandler):
                 return
             destination = trusted_webui()
             upstream = socket.create_connection(destination, timeout=10)
-            self.request.settimeout(60)
-            upstream.settimeout(60)
+            self.request.settimeout(300)
+            upstream.settimeout(300)
             worker = threading.Thread(
                 target=forward,
                 args=(self.request, upstream),

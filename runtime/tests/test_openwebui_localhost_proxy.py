@@ -15,6 +15,22 @@ spec.loader.exec_module(module)
 
 
 class ProxyTests(unittest.TestCase):
+    def test_upload_idle_timeout_preserves_connect_limit(self):
+        endpoint = ("172.25.0.4", 3000)
+        with (
+            patch.object(module, "trusted_webui", return_value=endpoint),
+            patch.object(module.socket, "create_connection") as connect,
+            patch.object(module, "forward"),
+            patch.object(module.threading, "Thread"),
+        ):
+            from unittest.mock import MagicMock
+            client = MagicMock()
+            module.Relay(client, (module.LISTEN[0], 12345), None)
+            connect.assert_called_once_with(endpoint, timeout=10)
+            client.settimeout.assert_called_once_with(300)
+            connect.return_value.settimeout.assert_called_once_with(300)
+            connect.return_value.close.assert_called_once_with()
+
     def test_loopback_only(self):
         self.assertEqual(module.LISTEN, ("127.0.0.1", 3000))
         self.assertEqual(module.WEBUI_PORT, 3000)

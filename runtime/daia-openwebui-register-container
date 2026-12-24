@@ -199,7 +199,7 @@ def inspect_container_security(container_id: str) -> None:
 
 
 OPENWEBUI_RETRIEVAL_MODULE = "/usr/libexec/daia-openwebui-retrieval-utils.py"
-OPENWEBUI_RETRIEVAL_SHA256 = "71db8bf9aea2c6b96e0370eefb22808c5d61b480f067735cb2c53bc8b9ebaa0d"
+OPENWEBUI_RETRIEVAL_SHA256 = "67fa5d646e2ca6921bd78822e37d1f11a090b694498600a53f44805b2b0cc8a5"
 
 
 def verify_retrieval_module_integrity(path=OPENWEBUI_RETRIEVAL_MODULE):

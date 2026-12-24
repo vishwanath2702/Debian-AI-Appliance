@@ -252,6 +252,25 @@ docker() {
             "RAG_EMBEDDING_ENGINE=ollama",
             "RAG_EMBEDDING_MODEL=nomic-embed-text:latest",
             "RAG_OLLAMA_BASE_URL=" + bridge,
+            'RAG_EMBEDDING_BATCH_SIZE=16',
+            'ENABLE_ASYNC_EMBEDDING=true',
+            'RAG_EMBEDDING_CONCURRENT_REQUESTS=2',
+            'ENABLE_RAG_HYBRID_SEARCH=true',
+            'RAG_HYBRID_BM25_WEIGHT=0.5',
+            'RAG_TOP_K=6',
+            'ENABLE_TITLE_GENERATION=false',
+            'ENABLE_FOLLOW_UP_GENERATION=false',
+            'ENABLE_TAGS_GENERATION=false',
+            'ENABLE_RETRIEVAL_QUERY_GENERATION=false',
+            'ENABLE_SEARCH_QUERY_GENERATION=false',
+            'RAG_TOP_K_RERANKER=10',
+            'RAG_RELEVANCE_THRESHOLD=0',
+            'CHUNK_SIZE=1024',
+            'CHUNK_OVERLAP=100',
+            'RAG_FULL_TEXT_THRESHOLD=50000',
+            'RAG_FULL_CONTEXT=false',
+            'BYPASS_EMBEDDING_AND_RETRIEVAL=false',
+            'DEFAULT_MODEL_METADATA={"capabilities":{"builtin_tools":false,"file_context":true,"file_upload":true,"citations":true}}',
             "OLLAMA_BASE_URL=" + bridge,
             "CONTENT_EXTRACTION_ENGINE=tika",
             "WEB_SEARCH_ENGINE=searxng",
@@ -270,6 +289,14 @@ docker() {
         create, = [x for x in calls if x.startswith("docker container create ")]
         self.assertNotIn("RAG_EMBEDDING_", create)
         self.assertNotIn("RAG_OLLAMA_BASE_URL=", create)
+        self.assertNotIn("DEFAULT_MODEL_METADATA=", create)
+        self.assertNotIn("ENABLE_RAG_HYBRID_SEARCH=", create)
+        self.assertNotIn("RAG_TOP_K=", create)
+        self.assertNotIn("ENABLE_TITLE_GENERATION=", create)
+        self.assertNotIn("ENABLE_FOLLOW_UP_GENERATION=", create)
+        self.assertNotIn("ENABLE_TAGS_GENERATION=", create)
+        self.assertNotIn("ENABLE_RETRIEVAL_QUERY_GENERATION=", create)
+        self.assertNotIn("ENABLE_SEARCH_QUERY_GENERATION=", create)
 
     def test_embedding_enabled_preserves_existing_container(self):
         result, calls = self.execute(

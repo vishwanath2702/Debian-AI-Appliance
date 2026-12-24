@@ -502,6 +502,26 @@ openwebui_install() {
             --env "RAG_EMBEDDING_ENGINE=ollama"
             --env "RAG_EMBEDDING_MODEL=nomic-embed-text:latest"
             --env "RAG_OLLAMA_BASE_URL=${ollama_url}"
+            # Pragna document defaults. Explicit model capabilities take precedence.
+            --env 'RAG_EMBEDDING_BATCH_SIZE=16'
+            --env 'ENABLE_ASYNC_EMBEDDING=true'
+            --env 'RAG_EMBEDDING_CONCURRENT_REQUESTS=2'
+            --env 'ENABLE_RAG_HYBRID_SEARCH=true'
+            --env 'RAG_HYBRID_BM25_WEIGHT=0.5'
+            --env 'RAG_TOP_K=6'
+            --env 'ENABLE_TITLE_GENERATION=false'
+            --env 'ENABLE_FOLLOW_UP_GENERATION=false'
+            --env 'ENABLE_TAGS_GENERATION=false'
+            --env 'ENABLE_RETRIEVAL_QUERY_GENERATION=false'
+            --env 'ENABLE_SEARCH_QUERY_GENERATION=false'
+            --env 'RAG_TOP_K_RERANKER=10'
+            --env 'RAG_RELEVANCE_THRESHOLD=0'
+            --env 'CHUNK_SIZE=1024'
+            --env 'CHUNK_OVERLAP=100'
+            --env 'RAG_FULL_TEXT_THRESHOLD=50000'
+            --env 'RAG_FULL_CONTEXT=false'
+            --env 'BYPASS_EMBEDDING_AND_RETRIEVAL=false'
+            --env 'DEFAULT_MODEL_METADATA={"capabilities":{"builtin_tools":false,"file_context":true,"file_upload":true,"citations":true}}'
         )
     fi
 

@@ -552,7 +552,7 @@ def python_regression(source, sandbox, marker, cargo):
                 "build/tests",
                 path.name,
                 "ordinary",
-                expected=(5, 0, 5),
+                expected=(6, 0, 6),
             )
 
         else:
@@ -672,11 +672,11 @@ def python_regression(source, sandbox, marker, cargo):
         log(f"PYTHON_FAILED_MODULE={failure!r}")
 
     require(
-        cleanup_result == (5, 0, 5),
+        cleanup_result == (6, 0, 6),
         "Unexpected privileged cleanup accounting"
     )
 
-    log("PYTHON_PRIVILEGED_CLEANUP_DEFERRED=5")
+    log("PYTHON_PRIVILEGED_CLEANUP_DEFERRED=6")
 
     require(
         not failures
@@ -1214,7 +1214,7 @@ print("SANDBOX_PREFLIGHT=PASS")
             ))
 
             require(
-                len(discovered) == 898,
+                len(discovered) == 909,
                 f"Unexpected unit test count: {len(discovered)}"
             )
 
@@ -1243,7 +1243,7 @@ print("SANDBOX_PREFLIGHT=PASS")
 
             require(
                 summary(output) ==
-                ("ok", 894, 0, 4, 0, 0),
+                ("ok", 905, 0, 4, 0, 0),
                 "Unexpected ordinary regression accounting"
             )
 
@@ -1293,7 +1293,7 @@ print("SANDBOX_PREFLIGHT=PASS")
 
                 require(
                     summary(output) ==
-                    ("ok", 1, 0, 0, 0, 897),
+                    ("ok", 1, 0, 0, 0, 908),
                     f"Ownership accounting failed: {name}"
                 )
 
@@ -1316,14 +1316,14 @@ print("SANDBOX_PREFLIGHT=PASS")
 
             require(
                 summary(output) ==
-                ("ok", 1, 0, 0, 0, 897),
+                ("ok", 1, 0, 0, 0, 908),
                 "Trusted IPC accounting failed"
             )
 
-            log("ORDINARY_UNIT_TESTS_PASSED=894")
+            log("ORDINARY_UNIT_TESTS_PASSED=905")
             log("OWNERSHIP_UNIT_TESTS_PASSED=2")
             log("TRUSTED_IPC_TESTS_PASSED=1")
-            log("TOTAL_UNIQUE_UNIT_TESTS_PASSED=895")
+            log("TOTAL_UNIQUE_UNIT_TESTS_PASSED=908")
 
             integrations = {
                 ("engine", "planning_pipeline"):
@@ -1409,7 +1409,7 @@ print("SANDBOX_PREFLIGHT=PASS")
             log("EXACT_WORKER_PEER_AUTHENTICATION=PASS")
             log("WORKER_PEER_TESTS_PASSED=1")
 
-            log("TOTAL_UNIQUE_TESTS_PASSED=900")
+            log("TOTAL_UNIQUE_TESTS_PASSED=911")
 
             importer_output = run(
                 sandbox() + [
@@ -1443,7 +1443,7 @@ print("SANDBOX_PREFLIGHT=PASS")
             log("EXCLUSIVE_IMPORT_LOCK_REGRESSION=PASS")
             cli_passed = cli_regression(sandbox, marker, cargo)
 
-            log(f"COMBINED_UNIQUE_RUST_TESTS_PASSED={915 + cli_passed}")
+            log(f"COMBINED_UNIQUE_RUST_TESTS_PASSED={928 + cli_passed}")
 
             log("TOTAL_TESTS_FAILED=0")
             log("TOTAL_TESTS_DEFERRED=1")

@@ -3,14 +3,9 @@
 Pragna is a Debian-based, local-first AI workstation appliance
 built using Loom.
 
-This document describes the software declared by Loom at
-revision [`9e77cbe3`](https://github.com/vishwanath2702/Debian-AI-Appliance/commit/9e77cbe343e93c2da39a3bcf98ac6f4a4aaae2f8).
-It covers the desktop, installation process, local AI services,
-document retrieval and network controls.
-
-The December 23 revision passed targeted registry and engine
-regression testing. ISO generation and physical validation of the
-updated document suite remain pending.
+The December 24 candidate builds on `d5b734c6`. Both isolated test
+suites passed. The earlier laptop ISO predates these changes.
+The new image still needs a build and physical validation.
 
 See the [engineering census](../project-census.md) for measurements
 and verification results.
@@ -237,6 +232,26 @@ installations receive the following defaults.
 | Ollama endpoint | Verified internal bridge gateway |
 | Vector storage | `pgvector` |
 | Document extraction, when enabled | Apache Tika |
+| Embedding batch size / concurrent requests | 16 / 2 |
+| Chunk size / overlap | 1,024 / 100 |
+| Hybrid search / keyword weight | Enabled / 0.5 |
+| Top K / reranker limit | 6 / 10 |
+| Full context / full-text threshold | Off / 50,000 characters |
+| Built-in tools | Off by default |
+| File upload, file context and citations | On by default |
+
+With embeddings enabled, new installations disable automatic titles,
+tags, follow-ups and rewriting of retrieval and web search queries.
+The web search feature remains separately configurable.
+
+Ollama embedding batches share an HTTP session within one operation.
+The session closes when the operation ends.
+
+For explicit comparisons, native hybrid retrieval can search separately
+for two to four names in a single file collection. Quote each name for
+more reliable recognition. The selector favours uppercase labels mentioned
+in the question and takes turns selecting passages for each name.
+If a name has no matching passage, ordinary retrieval resumes.
 
 Open WebUI retains persistent configuration. Existing application
 databases can therefore retain earlier administrator selections.

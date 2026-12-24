@@ -29,11 +29,11 @@ class BM25PatchTests(unittest.TestCase):
             patched = SOURCE.read_bytes()
             self.assertEqual(
                 hashlib.sha256(patched).hexdigest(),
-                "71db8bf9aea2c6b96e0370eefb22808c5d61b480f067735cb2c53bc8b9ebaa0d",
+                "67fa5d646e2ca6921bd78822e37d1f11a090b694498600a53f44805b2b0cc8a5",
             )
             self.assertEqual(
                 hashlib.sha256(PATCH.read_bytes()).hexdigest(),
-                "c68079b473a4dc58dd1f8d267a52bcc1eed49712b01784df01355b06280cc76d",
+                "0aa24a62228ee199ab9f775048e6596259834475a1318e0d9eacb731d4601c76",
             )
             target.write_bytes(patched)
             subprocess.run(

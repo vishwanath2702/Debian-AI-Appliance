@@ -11,6 +11,12 @@ An earlier Pragna ISO was built and installed on the test laptop.
 The operator reported a successful installation and reinstall.
 The exact image checksum was not recorded in this checkpoint.
 
+### December 24, 2026
+
+Step 0200-D3A passed both isolated runners with 3,405 primary passes
+and zero failures. See the [census](../project-census.md) for scope
+and deferrals. The candidate ISO still needs physical validation.
+
 ### December 22, 2026
 
 | Scope | Evidence | Result |
@@ -187,7 +193,7 @@ The isolated runner must not invoke host sudo, install host
 packages, start host services, access production Docker state,
 mount host filesystems or build an appliance ISO.
 
-The five privileged build-cleanup tests require separate
+The six privileged build-cleanup tests require separate
 approval and disposable development fixtures.
 
 Two cross-UID Python ownership tests require a suitable
@@ -222,6 +228,12 @@ designated Pragna test laptop, verify:
 - Apache Tika document extraction.
 - SearXNG web search.
 - RAG retrieval and internal data isolation.
+- Time PDF indexing separately from the first token and completed answer.
+  Record cold and warm runs with the same model and settings.
+- Compare Aster North, Ember East and Jasmine West in `Pragna-0191.pdf`.
+  Check the current and superseded codes against pages 1, 18 and 40.
+  Inspect the cited passages and confirm the model leaves driver names
+  unspecified. Repeat with an unrelated document and a single-name query.
 - Manual model and RAG selection.
 - Automatic GGUF model-name suggestion.
 - Existing Ollama model-name collision rejection.

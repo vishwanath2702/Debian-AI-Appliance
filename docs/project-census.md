@@ -2,7 +2,7 @@
 
 This document preserves dated engineering measurements for Pragna
 and Loom. It includes the November 18, November 23, November 24,
-December 22 and December 23, 2026 checkpoints.
+December 22, December 23 and December 24, 2026 checkpoints.
 
 See the [Pragna software stack](pragna/software-stack.md) for
 component descriptions and installation behaviour.
@@ -390,3 +390,37 @@ Step 0180-H isolated test reports.
 
 The updated document suite awaits consolidated ISO generation,
 filesystem verification and physical laptop testing.
+
+## December 24, 2026 — Retrieval and isolated regression
+
+Step 0200-D3A measured the development worktree based on `d5b734c6`
+before this documentation update. The runner found 909 engine tests
+and six cleanup tests requiring approval. Its inventory checks and
+aggregate counts were updated before both isolated suites ran again.
+
+| Primary suite | Passed | Failed |
+|---|---:|---:|
+| Rust including 128 main CLI tests | 1,056 | 0 |
+| Python runtime | 1,904 | 0 |
+| Python build | 445 | 0 |
+| **Total** | **3,405** | **0** |
+
+Rust took 28 seconds and Python took 69 seconds. The December 22
+workspace run covered a different selection of tests.
+
+The runtime reported 23 skip events, including one class-level skip.
+Supplemental namespace-root checks overlapped primary coverage and
+produced 82 passes and three skips, excluded from the total.
+The runner separately flagged one restricted Rust test, six privileged
+cleanup tests and two cross-UID Python tests as deferred.
+
+### Evidence from the preceding laptop image
+
+For three depots on pages 1, 18 and 40 of `Pragna-0191.pdf`, the saved
+passages contained two of six required codes. In Step 0199-L2C, global
+phrase ranking and balanced ranking each found five codes. Prioritising
+requested record labels recovered all six in six passages across all
+seven indexed copies of the same document.
+
+This SQL experiment measured code coverage. The new application path
+still needs checks for answer accuracy, citations and elapsed time.
