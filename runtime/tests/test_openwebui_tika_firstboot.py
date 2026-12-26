@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -133,6 +134,7 @@ docker() {
             "IMAGE_ID": IMAGE,
             "DAIA_ENABLE_TIKA": "true" if enabled else "false",
             "DAIA_ENABLE_EMBEDDING_MODEL": "false",
+            "DAIA_ENABLE_SEARXNG": "false",
             **options,
         }
         result = subprocess.run(
@@ -274,6 +276,7 @@ docker() {
             "OLLAMA_BASE_URL=" + bridge,
             "CONTENT_EXTRACTION_ENGINE=tika",
             "WEB_SEARCH_ENGINE=searxng",
+            "WEB_SEARCH_RESULT_COUNT=5",
         ):
             key = expected.split("=", 1)[0] + "="
             self.assertEqual([x for x in env if x.startswith(key)], [expected])
@@ -302,6 +305,7 @@ docker() {
         result, calls = self.execute(
             "openwebui_install", MOCK_EXIST="1",
             DAIA_ENABLE_EMBEDDING_MODEL="true",
+            DAIA_ENABLE_SEARXNG="true",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(x.startswith("docker container create ") for x in calls))
@@ -323,13 +327,18 @@ docker() {
         for expected in (
             "ENABLE_WEB_SEARCH=true",
             "WEB_SEARCH_ENGINE=searxng",
+            "WEB_SEARCH_RESULT_COUNT=5",
+            "ENABLE_SEARCH_QUERY_GENERATION=false",
             "SEARXNG_QUERY_URL=http://daia-searxng:8080/search?q=<query>&format=json",
             "BYPASS_WEB_SEARCH_WEB_LOADER=true",
             "BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL=false",
             "CONTENT_EXTRACTION_ENGINE=tika",
             "TIKA_SERVER_URL=http://daia-tika:9998",
         ):
-            self.assertIn(expected, create)
+            args = create.split()
+            env = [args[i + 1] for i, arg in enumerate(args) if arg == "--env"]
+            key = expected.split("=", 1)[0] + "="
+            self.assertEqual([x for x in env if x.startswith(key)], [expected])
 
         self.assertNotIn("ENABLE_PERSISTENT_CONFIG=false", create)
         self.assertNotIn("DEFAULT_MODELS=", create)
@@ -352,7 +361,40 @@ docker() {
 
         self.assertNotIn("SEARXNG_QUERY_URL=", create)
         self.assertNotIn("ENABLE_WEB_SEARCH=", create)
+        self.assertNotIn("WEB_SEARCH_RESULT_COUNT=", create)
+        self.assertNotIn("ENABLE_SEARCH_QUERY_GENERATION=", create)
         self.assertNotIn("CONTENT_EXTRACTION_ENGINE=", create)
+
+
+    def test_local_api_and_model_defaults(self):
+        result, calls = self.execute("openwebui_install", enabled=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        create, = [x for x in calls if x.startswith("docker container create ")]
+        args = create.split()
+        env = [args[i + 1] for i, arg in enumerate(args) if arg == "--env"]
+        for expected in ("ENABLE_OLLAMA_API=true", "ENABLE_OPENAI_API=false"):
+            key = expected.split("=", 1)[0] + "="
+            self.assertEqual([x for x in env if x.startswith(key)], [expected])
+        params, = [x.split("=", 1)[1] for x in env
+                   if x.startswith("DEFAULT_MODEL_PARAMS=")]
+        self.assertEqual(json.loads(params), {"function_calling": "legacy"})
+        self.assertNotIn("DEFAULT_MODELS=", create)
+        self.assertNotIn("DEFAULT_SYSTEM_PROMPT=", create)
+        self.assertNotIn("ENABLE_PERSISTENT_CONFIG=false", env)
+        self.assertNotIn("RESET_CONFIG_ON_START=true", env)
+
+    def test_embedding_only_preserves_query_generation_default(self):
+        result, calls = self.execute(
+            "openwebui_install", DAIA_ENABLE_EMBEDDING_MODEL="true",
+            DAIA_ENABLE_SEARXNG="false",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        create, = [x for x in calls if x.startswith("docker container create ")]
+        args = create.split()
+        env = [args[i + 1] for i, arg in enumerate(args) if arg == "--env"]
+        self.assertEqual([x for x in env if x.startswith("ENABLE_SEARCH_QUERY_GENERATION=")],
+                         ["ENABLE_SEARCH_QUERY_GENERATION=false"])
+        self.assertNotIn("WEB_SEARCH_RESULT_COUNT=", create)
 
 
 if __name__ == "__main__":

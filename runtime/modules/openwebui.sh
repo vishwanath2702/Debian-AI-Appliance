@@ -505,7 +505,17 @@ openwebui_install() {
 
     # Feature defaults only. PersistentConfig remains enabled,
     # and an existing application database retains user choices.
-    local -a application_defaults=()
+    local -a application_defaults=(
+        --env 'ENABLE_OLLAMA_API=true'
+        --env 'ENABLE_OPENAI_API=false'
+        --env 'DEFAULT_MODEL_PARAMS={"function_calling":"legacy"}'
+    )
+
+    # Preserve the document default; apply it to search-only profiles too.
+    if [[ "${DAIA_ENABLE_EMBEDDING_MODEL:-false}" == "true" ||
+          "${DAIA_ENABLE_SEARXNG:-false}" == "true" ]]; then
+        application_defaults+=(--env 'ENABLE_SEARCH_QUERY_GENERATION=false')
+    fi
 
     if [[ "${DAIA_ENABLE_EMBEDDING_MODEL:-false}" == "true" ]]; then
         application_defaults+=(
@@ -523,7 +533,6 @@ openwebui_install() {
             --env 'ENABLE_FOLLOW_UP_GENERATION=false'
             --env 'ENABLE_TAGS_GENERATION=false'
             --env 'ENABLE_RETRIEVAL_QUERY_GENERATION=false'
-            --env 'ENABLE_SEARCH_QUERY_GENERATION=false'
             --env 'RAG_TOP_K_RERANKER=10'
             --env 'RAG_RELEVANCE_THRESHOLD=0'
             --env 'CHUNK_SIZE=1024'
@@ -539,6 +548,7 @@ openwebui_install() {
         application_defaults+=(
             --env "ENABLE_WEB_SEARCH=true"
             --env "WEB_SEARCH_ENGINE=searxng"
+            --env "WEB_SEARCH_RESULT_COUNT=5"
             --env "SEARXNG_QUERY_URL=http://daia-searxng:8080/search?q=<query>&format=json"
             --env "BYPASS_WEB_SEARCH_WEB_LOADER=true"
             --env "BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL=false"
