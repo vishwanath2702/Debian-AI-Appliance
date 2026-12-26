@@ -18,7 +18,9 @@ spec.loader.exec_module(module)
 class OpenWebUIEntrypointConfigTests(unittest.TestCase):
     def run_entrypoint(self, initial_env, password="test-only-password"):
         with patch.dict(os.environ, initial_env, clear=True):
-            with patch.object(module, "read_password", return_value=password):
+            with patch.object(module, "read_password", return_value=password), \
+                 patch.object(module, "read_application_password", return_value="app-test-password"), \
+                 patch.object(module, "verify_application_connection"):
                 with patch.object(module.os, "chdir") as chdir:
                     with patch.object(module.os, "execvp") as execvp:
                         with patch.object(module, "ensure_webui_secret_file"):
@@ -26,24 +28,24 @@ class OpenWebUIEntrypointConfigTests(unittest.TestCase):
                         environment = dict(os.environ)
         return result, environment, chdir, execvp
 
-    def test_default_sqlite_database(self):
+    def test_default_postgresql_database(self):
         result, env, chdir, execvp = self.run_entrypoint({})
         self.assertEqual(result, None)
         self.assertEqual(
             env["DATABASE_URL"],
-            "sqlite:////app/backend/data/webui.db",
+            "postgresql://daia_webui_app:app-test-password@daia-pgvector:5432/daia_webui",
         )
         chdir.assert_called_once_with("/app/backend")
         execvp.assert_called_once_with(
             "bash", ["bash", "start.sh"]
         )
 
-    def test_existing_database_url_preserved(self):
+    def test_existing_sqlite_url_replaced(self):
         original = "sqlite:////app/backend/data/custom.db"
         _, env, _, _ = self.run_entrypoint(
             {"DATABASE_URL": original}
         )
-        self.assertEqual(env["DATABASE_URL"], original)
+        self.assertEqual(env["DATABASE_URL"], "postgresql://daia_webui_app:app-test-password@daia-pgvector:5432/daia_webui")
 
     def test_unrelated_user_environment_preserved(self):
         _, env, _, _ = self.run_entrypoint({

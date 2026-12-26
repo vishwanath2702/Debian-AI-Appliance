@@ -52,7 +52,7 @@ class StartupAuthorizationTests(unittest.TestCase):
                 arguments,
                 ["/usr/libexec/daia-openwebui-rag-authorize"],
             )
-            self.assertEqual(kwargs["timeout"], 90)
+            self.assertEqual(kwargs["timeout"], 240)
             self.assertFalse(kwargs.get("shell", False))
             return completed()
 

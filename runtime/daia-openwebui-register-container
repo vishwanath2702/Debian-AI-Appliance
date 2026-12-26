@@ -196,6 +196,18 @@ def inspect_container_security(container_id: str) -> None:
             "Open WebUI network isolation mismatch"
         )
 
+    command = subprocess.run(
+        ["docker", "container", "inspect", "--format", "{{json .Config.Cmd}}", container_id],
+        capture_output=True, text=True, check=True, timeout=15,
+    ).stdout.removesuffix("\n")
+    import json
+    try:
+        decoded = json.loads(command)
+    except (TypeError, ValueError) as error:
+        raise PermissionError("Invalid Open WebUI startup command metadata") from error
+    if decoded != ["python3", "/usr/local/bin/daia-openwebui-rag-entrypoint.py"]:
+        raise PermissionError("Open WebUI PostgreSQL startup command mismatch")
+
 
 
 OPENWEBUI_RETRIEVAL_MODULE = "/usr/libexec/daia-openwebui-retrieval-utils.py"
@@ -285,11 +297,53 @@ def verify_middleware_module_integrity(path=OPENWEBUI_MIDDLEWARE_MODULE):
         os.close(fd)
 
 
+OPENWEBUI_ENTRYPOINT_MODULE = "/usr/libexec/daia-openwebui-rag-entrypoint.py"
+OPENWEBUI_ENTRYPOINT_SHA256 = "f665ee0ea548e626992d9d4f7a811f61926f539e3f967fabc28b5998c4f64a1b"
+
+
+def verify_entrypoint_integrity(path=OPENWEBUI_ENTRYPOINT_MODULE):
+    """Fail closed on an untrusted pinned entrypoint."""
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
+    fd = os.open(path, flags)
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise PermissionError("Entrypoint is not regular")
+        if before.st_uid != 0 or before.st_gid != 0:
+            raise PermissionError("Entrypoint ownership mismatch")
+        if before.st_mode & 0o022:
+            raise PermissionError("Entrypoint permissions unsafe")
+        if not 0 < before.st_size <= 500000:
+            raise PermissionError("Entrypoint size invalid")
+
+        digest = hashlib.sha256()
+        with os.fdopen(os.dup(fd), "rb") as stream:
+            while True:
+                block = stream.read(65536)
+                if not block:
+                    break
+                digest.update(block)
+
+        after = os.fstat(fd)
+        identity = lambda item: (
+            item.st_dev, item.st_ino, item.st_size,
+            item.st_mtime_ns, item.st_ctime_ns,
+        )
+        if identity(before) != identity(after):
+            raise PermissionError("Entrypoint changed during verification")
+        if digest.hexdigest() != OPENWEBUI_ENTRYPOINT_SHA256:
+            raise PermissionError("Entrypoint checksum mismatch")
+        return True
+    finally:
+        os.close(fd)
+
+
 def inspect_container_mounts(container_id: str) -> None:
-    """Require exactly the five DAIA Open WebUI mounts."""
+    """Require exactly the six DAIA Open WebUI mounts."""
     container_id = validate_container_id(container_id)
     verify_retrieval_module_integrity()
     verify_middleware_module_integrity()
+    verify_entrypoint_integrity()
 
     result = subprocess.run(
         [
@@ -311,6 +365,10 @@ def inspect_container_mounts(container_id: str) -> None:
         "bind||/var/lib/daia/pgvector/openwebui-password"
         "|/run/secrets/daia-openwebui-pgvector-password|false"
     )
+    expected_app_secret = (
+        "bind||/var/lib/daia/pgvector/openwebui-app-password"
+        "|/run/secrets/daia-openwebui-app-password|false"
+    )
     expected_entrypoint = (
         "bind||/usr/libexec/daia-openwebui-rag-entrypoint.py"
         "|/usr/local/bin/daia-openwebui-rag-entrypoint.py|false"
@@ -330,11 +388,14 @@ def inspect_container_mounts(container_id: str) -> None:
     if mounts and mounts[-1] == '':
         mounts.pop()
 
-    if len(mounts) != 5 or len(set(mounts)) != 5:
+    if len(mounts) != 6 or len(set(mounts)) != 6:
         raise PermissionError("Invalid Open WebUI mount count")
 
     if expected_secret not in mounts:
         raise PermissionError("Open WebUI credential mount mismatch")
+
+    if expected_app_secret not in mounts:
+        raise PermissionError("Open WebUI application credential mount mismatch")
 
     if expected_entrypoint not in mounts:
         raise PermissionError("Open WebUI entrypoint mount mismatch")
@@ -349,6 +410,7 @@ def inspect_container_mounts(container_id: str) -> None:
         mount for mount in mounts
         if mount not in (
             expected_secret,
+            expected_app_secret,
             expected_entrypoint,
             expected_retrieval_module,
             expected_middleware_module,
@@ -580,7 +642,7 @@ def authorize_registered_container_for_start(container_id: str, tika_id=None) ->
             capture_output=True,
             text=True,
             check=False,
-            timeout=90,
+            timeout=240,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise PermissionError(
@@ -727,7 +789,7 @@ def verify_running_rag_role(container_id: str, tika_id=None) -> None:
             capture_output=True,
             text=True,
             check=False,
-            timeout=90,
+            timeout=240,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise PermissionError(
@@ -885,6 +947,17 @@ def main() -> int:
         raise PermissionError(
             "Open WebUI verified identity does not match requested identity"
         )
+
+    role_command = ["/usr/libexec/daia-openwebui-rag-authorize"]
+    if tika_id is not None:
+        role_command.extend(["--tika-id", tika_id])
+    proof = subprocess.run(role_command, capture_output=True, text=True,
+                           check=False, timeout=240)
+    if proof.returncode != 0 or proof.stdout != "":
+        raise PermissionError("Open WebUI registration database authorization failed")
+    # Recheck stopped identity, mounts and network after the database proof.
+    if verify_container_for_registration(verified_id, tika_id=tika_id) != verified_id:
+        raise PermissionError("Open WebUI registration identity changed")
 
     provision_registration_directory()
 

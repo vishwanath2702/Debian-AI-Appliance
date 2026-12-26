@@ -105,6 +105,19 @@ def preflight(webui_id=None, tika_id=None):
             "Unexpected database-role verification output"
         )
 
+    # Keep the existing RAG proof and independently verify the application
+    # database against the same immutable PostgreSQL and peer identities.
+    application = checked_command(
+        [
+            ROLE_VERIFIER, "--verify-application", container_id,
+            *([webui_id] if webui_id is not None else []),
+            *(["--tika-id", tika_id] if tika_id is not None else []),
+        ],
+        timeout=90,
+    )
+    if application.returncode != 0 or application.stdout != "":
+        raise AuthorizationError("Open WebUI application database authorization failed")
+
     return True
 
 

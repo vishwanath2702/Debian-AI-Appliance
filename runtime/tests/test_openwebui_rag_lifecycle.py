@@ -68,7 +68,7 @@ class RagLifecycleTests(unittest.TestCase):
             ):
                 path.write_text(
                     "#!/bin/sh\n"
-                    f"printf '%s\\n' '{event}' >> \"$EVENT_LOG\"\n"
+                    f"printf '%s %s\\n' '{event}' \"$*\" >> \"$EVENT_LOG\"\n"
                     f"exit {status}\n",
                     encoding="utf-8",
                 )
@@ -132,7 +132,8 @@ class RagLifecycleTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(
                 log.read_text(encoding="utf-8").splitlines(),
-                ["docker", "credential", "provision", "authorize"],
+                ["docker", "credential ", "provision ", "credential --application",
+                 "provision --provision-application", "authorize "],
             )
 
     def test_failed_credential_blocks_role(self):

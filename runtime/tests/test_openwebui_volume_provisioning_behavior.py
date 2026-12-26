@@ -40,7 +40,7 @@ class OpenWebUIVolumeProvisioningBehaviorTests(unittest.TestCase):
 
             env = os.environ.copy()
             env.update({
-                "PATH": str(bin_dir) + os.pathsep + env.get("PATH", ""),
+                "PATH": str(bin_dir) + os.pathsep + os.defpath,
                 "DAIA_TEST_LOG": str(log),
                 "DAIA_TEST_INVENTORY": inventory,
                 "DAIA_TEST_LABELS": labels,

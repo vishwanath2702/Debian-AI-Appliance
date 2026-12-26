@@ -32,7 +32,7 @@ class OpenWebUIVolumeOwnershipBehaviorTests(unittest.TestCase):
             docker.chmod(0o755)
 
             env = os.environ.copy()
-            env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+            env["PATH"] = str(bin_dir) + os.pathsep + os.defpath
             env["DAIA_TEST_DOCKER_LOG"] = str(log)
             env["DAIA_TEST_VOLUME_LABELS"] = labels.replace("\\t", "\t")
             env["DAIA_TEST_INSPECT_EXIT"] = str(inspect_exit)

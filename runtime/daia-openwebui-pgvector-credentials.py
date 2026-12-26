@@ -8,6 +8,12 @@ from pathlib import Path
 
 STATE_DIRECTORY = Path("/var/lib/daia/pgvector")
 SECRET_NAME = "openwebui-password"
+APP_SECRET_NAME = "openwebui-app-password"
+
+
+def validate_secret_name(secret_name):
+    if secret_name not in (SECRET_NAME, APP_SECRET_NAME):
+        raise ValueError("Unsupported credential name")
 
 
 def open_existing_state_directory(path):
@@ -57,8 +63,9 @@ def open_existing_state_directory(path):
         raise
 
 
-def provision(directory=STATE_DIRECTORY):
+def provision(directory=STATE_DIRECTORY, *, secret_name=SECRET_NAME):
     """Create the application secret without following directory symlinks."""
+    validate_secret_name(secret_name)
     directory_path = os.fspath(directory)
     directory_fd = open_existing_state_directory(directory_path)
     directory = Path(directory_path)
@@ -74,7 +81,7 @@ def provision(directory=STATE_DIRECTORY):
 
         password = secrets.token_urlsafe(48).encode("ascii")
         fd = os.open(
-            SECRET_NAME,
+            secret_name,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL |
             os.O_NOFOLLOW | os.O_CLOEXEC,
             0o600,
@@ -90,24 +97,25 @@ def provision(directory=STATE_DIRECTORY):
                 os.fsync(fd)
             os.fsync(directory_fd)
             published = True
-            return directory / SECRET_NAME
+            return directory / secret_name
         finally:
             os.close(fd)
             if not published:
-                os.unlink(SECRET_NAME, dir_fd=directory_fd)
+                os.unlink(secret_name, dir_fd=directory_fd)
     finally:
         os.close(directory_fd)
 
 
 
-def read_existing_credential(directory=STATE_DIRECTORY):
+def read_existing_credential(directory=STATE_DIRECTORY, *, secret_name=SECRET_NAME):
     """Validate an existing root-owned application credential."""
     import re
 
+    validate_secret_name(secret_name)
     directory_fd = open_existing_state_directory(os.fspath(directory))
     try:
         fd = os.open(
-            SECRET_NAME,
+            secret_name,
             os.O_RDONLY | os.O_NOFOLLOW |
             os.O_CLOEXEC | os.O_NONBLOCK,
             dir_fd=directory_fd,
@@ -147,20 +155,34 @@ def read_existing_credential(directory=STATE_DIRECTORY):
         os.close(directory_fd)
 
 
-def ensure_credential(directory=STATE_DIRECTORY):
+def ensure_credential(directory=STATE_DIRECTORY, *, secret_name=SECRET_NAME):
     """Create once or reuse only a validated existing credential."""
+    validate_secret_name(secret_name)
     if os.geteuid() != 0:
         raise PermissionError("Application credential requires root")
 
     try:
-        read_existing_credential(directory)
+        read_existing_credential(directory, secret_name=secret_name)
     except FileNotFoundError:
         # Creation is exclusive. A concurrent creator causes a safe failure.
-        provision(directory)
-        read_existing_credential(directory)
+        provision(directory, secret_name=secret_name)
+        read_existing_credential(directory, secret_name=secret_name)
 
-    return Path(directory) / SECRET_NAME
+    return Path(directory) / secret_name
+
+
+def ensure_application_credential(directory=STATE_DIRECTORY):
+    """Provision the independent application database secret."""
+    return ensure_credential(
+        directory, secret_name=APP_SECRET_NAME
+    )
 
 
 if __name__ == "__main__":
-    ensure_credential()
+    import sys
+    if sys.argv[1:] == []:
+        ensure_credential()
+    elif sys.argv[1:] == ["--application"]:
+        ensure_application_credential()
+    else:
+        sys.exit("Unexpected Open WebUI credential arguments")

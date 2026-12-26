@@ -32,6 +32,10 @@ SECRET = (
     "bind||/var/lib/daia/pgvector/openwebui-password|"
     "/run/secrets/daia-openwebui-pgvector-password|false"
 )
+APP_SECRET = (
+    "bind||/var/lib/daia/pgvector/openwebui-app-password|"
+    "/run/secrets/daia-openwebui-app-password|false"
+)
 ENTRYPOINT = (
     "bind||/usr/libexec/daia-openwebui-rag-entrypoint.py|"
     "/usr/local/bin/daia-openwebui-rag-entrypoint.py|false"
@@ -54,8 +58,10 @@ class OpenWebUIMountInspectionTests(unittest.TestCase):
 
     def inspect(self, lines, *, fail=False, mountpoint=None,
                 volume_fail=False, missing_retrieval=False,
-                 missing_middleware=False):
+                 missing_middleware=False, missing_app=False):
         lines = list(lines)
+        if not missing_app:
+            lines.append(APP_SECRET)
         if not missing_middleware:
             lines.append(MIDDLEWARE)
         output = "\n".join(lines) + "\n"
@@ -102,13 +108,30 @@ class OpenWebUIMountInspectionTests(unittest.TestCase):
                     "verify_middleware_module_integrity",
                     return_value=True,
                 ) as middleware_check:
-                    registration.inspect_container_mounts(CONTAINER_ID)
+                    with integrity_mock.patch.object(registration, "verify_entrypoint_integrity", return_value=True) as entrypoint_check:
+                        registration.inspect_container_mounts(CONTAINER_ID)
+                        entrypoint_check.assert_called_once_with()
                     middleware_check.assert_called_once_with()
                 integrity_check.assert_called_once_with()
             self.assertEqual(run.call_count, 2)
 
-    def test_accepts_exact_five_mounts(self):
+    def test_accepts_exact_six_mounts(self):
         self.inspect([DATA, SECRET, ENTRYPOINT, RETRIEVAL])
+
+    def test_rejects_missing_app_secret(self):
+        with self.assertRaises(PermissionError):
+            self.inspect([DATA, SECRET, ENTRYPOINT, RETRIEVAL], missing_app=True)
+
+    def test_rejects_writable_app_secret(self):
+        with self.assertRaises(PermissionError):
+            self.inspect([DATA, SECRET, ENTRYPOINT, RETRIEVAL,
+                          APP_SECRET.replace("|false", "|true")], missing_app=True)
+
+    def test_rejects_swapped_app_secret(self):
+        with self.assertRaises(PermissionError):
+            self.inspect([DATA, SECRET, ENTRYPOINT, RETRIEVAL,
+                          APP_SECRET.replace("openwebui-app-password|", "openwebui-password|", 1)],
+                         missing_app=True)
 
     def test_rejects_missing_middleware(self):
         with self.assertRaises(PermissionError):

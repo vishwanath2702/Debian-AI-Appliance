@@ -73,10 +73,11 @@ class RAGAuthorizerTests(unittest.TestCase):
                     result(0, identity + "\n"),
                     result(0),
                     result(0, ""),
+                    result(0, ""),
                 ],
             ) as runner:
                 self.assertTrue(self.preflight_function())
-                self.assertEqual(runner.call_count, 3)
+                self.assertEqual(runner.call_count, 4)
 
                 first = runner.call_args_list[0].args[0]
                 second = runner.call_args_list[1].args[0]
@@ -102,6 +103,11 @@ class RAGAuthorizerTests(unittest.TestCase):
                 self.assertEqual(
                     runner.call_args_list[2].kwargs["timeout"], 90
                 )
+
+                self.assertEqual(runner.call_args_list[3].args[0], [
+                    "/usr/libexec/daia-openwebui-rag-provision.py",
+                    "--verify-application", identity])
+                self.assertEqual(runner.call_args_list[3].kwargs["timeout"], 90)
 
                 for call in runner.call_args_list:
                     self.assertFalse(call.kwargs.get("shell", False))
@@ -166,6 +172,7 @@ class RAGAuthorizerTests(unittest.TestCase):
                 side_effect=[
                     result(0, "f" * 64 + "\n"),
                     result(0),
+                    result(0, ""),
                     result(0, ""),
                 ],
             ),

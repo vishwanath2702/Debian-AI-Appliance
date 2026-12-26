@@ -24,8 +24,11 @@ class OpenWebUIRAGContractTests(unittest.TestCase):
     def test_openwebui_configures_remote_pgvector(self):
         self.assertIn("PGVECTOR_DB_URL", (ROOT / "runtime/daia-openwebui-rag-entrypoint.py").read_text())
 
-    def test_openwebui_preserves_sqlite_application_database(self):
+    def test_openwebui_requires_postgresql_application_database(self):
         self.assertNotIn("--env DATABASE_URL=", self.webui)
+        wrapper = (ROOT / "runtime/daia-openwebui-rag-entrypoint.py").read_text()
+        self.assertIn('APP_DATABASE = "daia_webui"', wrapper)
+        self.assertNotIn("sqlite://", wrapper)
 
     def test_openwebui_does_not_delete_existing_container(self):
         self.assertNotIn('docker rm -f "$container_name"', self.webui)

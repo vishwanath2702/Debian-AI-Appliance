@@ -128,6 +128,16 @@ openwebui_prepare_rag() {
         return 1
     fi
 
+    if ! "$credential_helper" --application; then
+        echo "Open WebUI application credential preparation failed" >&2
+        return 1
+    fi
+
+    if ! "$provision_helper" --provision-application "${provision_args[@]}"; then
+        echo "Open WebUI application database provisioning failed" >&2
+        return 1
+    fi
+
     return 0
 }
 
@@ -554,6 +564,7 @@ openwebui_install() {
         "${application_defaults[@]}" \
         --volume "${volume_name}:/app/backend/data" \
         --mount "type=bind,src=/var/lib/daia/pgvector/openwebui-password,dst=/run/secrets/daia-openwebui-pgvector-password,readonly" \
+        --mount "type=bind,src=/var/lib/daia/pgvector/openwebui-app-password,dst=/run/secrets/daia-openwebui-app-password,readonly" \
         --mount "type=bind,src=/usr/libexec/daia-openwebui-rag-entrypoint.py,dst=/usr/local/bin/daia-openwebui-rag-entrypoint.py,readonly" \
         --mount "type=bind,src=/usr/libexec/daia-openwebui-retrieval-utils.py,dst=/app/backend/open_webui/retrieval/utils.py,readonly" \
         --mount "type=bind,src=/usr/libexec/daia-openwebui-middleware.py,dst=/app/backend/open_webui/utils/middleware.py,readonly" \

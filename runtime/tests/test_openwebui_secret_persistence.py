@@ -22,7 +22,8 @@ class SecretPersistenceTests(unittest.TestCase):
             with patch.object(
                 module, "read_password",
                 return_value="test-only-password"
-            ):
+            ), patch.object(module, "read_application_password", return_value="app-test-password"), \
+                 patch.object(module, "verify_application_connection"):
                 with patch.object(module.os, "chdir"):
                     with patch.object(module.os, "execvp"):
                         with patch.object(module, "ensure_webui_secret_file"):
@@ -53,12 +54,12 @@ class SecretPersistenceTests(unittest.TestCase):
             env["WEBUI_SECRET_KEY"], "test-existing-secret"
         )
 
-    def test_database_configuration_preserved(self):
+    def test_application_database_forces_postgresql(self):
         custom = "sqlite:////app/backend/data/custom.db"
         _, env = self.run_entrypoint({
             "DATABASE_URL": custom
         })
-        self.assertEqual(env["DATABASE_URL"], custom)
+        self.assertEqual(env["DATABASE_URL"], "postgresql://daia_webui_app:app-test-password@daia-pgvector:5432/daia_webui")
 
     def test_repeated_launch_uses_same_secret_path(self):
         _, first = self.run_entrypoint({})

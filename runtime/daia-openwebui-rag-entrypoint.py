@@ -1,17 +1,73 @@
 #!/usr/bin/env python3
-"""Launch Open WebUI with a credential-safe pgvector connection."""
+"""Launch Open WebUI using two independently authenticated PostgreSQL databases."""
 
 import os
+import re
+import stat
 import sys
 from pathlib import Path
 from urllib.parse import quote
 
-# Separate application credential: never reuse PostgreSQL bootstrap secrets.
+# Separate RAG and application credentials; never reuse bootstrap secrets.
 SECRET_PATH = Path("/run/secrets/daia-openwebui-pgvector-password")
 PGVECTOR_HOST = "daia-pgvector"
 PGVECTOR_PORT = 5432
 PGVECTOR_DATABASE = "daia_rag"
 PGVECTOR_USER = "daia_openwebui"
+APP_SECRET_PATH = Path("/run/secrets/daia-openwebui-app-password")
+APP_DATABASE = "daia_webui"
+APP_USER = "daia_webui_app"
+
+
+def read_application_password(path=APP_SECRET_PATH):
+    """Read only a private, regular, root-owned independently mounted secret."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    try:
+        before = os.fstat(fd)
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0
+                or before.st_gid != 0 or stat.S_IMODE(before.st_mode) != 0o600
+                or before.st_nlink != 1 or not 32 <= before.st_size <= 256):
+            raise ValueError("Unsafe application database credential")
+        data = os.read(fd, 257)
+        after = os.fstat(fd)
+        identity = lambda item: (item.st_dev, item.st_ino, item.st_size,
+                                 item.st_mtime_ns, item.st_ctime_ns)
+        if (identity(before) != identity(after) or len(data) != before.st_size
+                or not re.fullmatch(rb"[A-Za-z0-9_-]{32,256}", data)):
+            raise ValueError("Invalid application database credential")
+        return data.decode("ascii")
+    finally:
+        os.close(fd)
+
+
+def build_application_url(password):
+    return (f"postgresql://{APP_USER}:{quote(password, safe='')}@"
+            f"{PGVECTOR_HOST}:{PGVECTOR_PORT}/{APP_DATABASE}")
+
+
+def configure_application_database(password):
+    # Open WebUI's complete DATABASE_TYPE/USER/etc. group overrides URL.
+    # Remove alternative connection settings, not unrelated user settings.
+    for key in ("DATABASE_TYPE", "DATABASE_USER", "DATABASE_PASSWORD",
+                "DATABASE_HOST", "DATABASE_PORT", "DATABASE_NAME",
+                "DATABASE_SCHEMA", "DATABASE_ENABLE_IAM_TOKEN_AUTH"):
+        os.environ.pop(key, None)
+    os.environ["DATABASE_URL"] = build_application_url(password)
+
+
+def verify_application_connection(password):
+    """Prove SCRAM login from the actual WebUI network before start.sh."""
+    import psycopg
+    with psycopg.connect(host=PGVECTOR_HOST, port=PGVECTOR_PORT,
+                         dbname=APP_DATABASE, user=APP_USER, password=password,
+                         connect_timeout=10, require_auth="scram-sha-256",
+                         options="-c statement_timeout=10000",
+                         autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT current_database(), current_user")
+            if cursor.fetchone() != (APP_DATABASE, APP_USER):
+                raise ValueError("Application database identity mismatch")
+
 
 
 def read_password(path=SECRET_PATH):
@@ -187,23 +243,19 @@ def ensure_webui_secret_file():
 def main():
     try:
         password = read_password()
+        app_password = read_application_password()
+        if password == app_password:
+            raise ValueError("Database credentials must be independent")
         url = build_pgvector_url(password)
-    except (OSError, UnicodeError, ValueError) as error:
-        print(
-            f"Open WebUI pgvector credential unavailable: "
-            f"{type(error).__name__}",
-            file=sys.stderr,
-        )
+        verify_application_connection(app_password)
+        configure_application_database(app_password)
+    except Exception:
+        # DB driver diagnostics can contain connection credentials. Redact.
+        print("Open WebUI PostgreSQL startup blocked", file=sys.stderr)
         return 1
 
     os.environ["VECTOR_DB"] = "pgvector"
     os.environ["PGVECTOR_DB_URL"] = url
-
-    # Preserve the application's SQLite database configuration.
-    os.environ.setdefault(
-        "DATABASE_URL",
-        "sqlite:////app/backend/data/webui.db",
-    )
 
     # Keep the generated WebUI authentication secret in the
     # persistent application data volume across container recreation.

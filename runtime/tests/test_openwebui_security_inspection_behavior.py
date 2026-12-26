@@ -26,7 +26,8 @@ loader.exec_module(registration)
 
 class OpenWebUISecurityInspectionTests(unittest.TestCase):
 
-    def inspect(self, security, network, *, fail_at=None):
+    def inspect(self, security, network, *, fail_at=None,
+                command='["python3","/usr/local/bin/daia-openwebui-rag-entrypoint.py"]\n'):
         calls = []
 
         def fake_run(args, **kwargs):
@@ -45,7 +46,7 @@ class OpenWebUISecurityInspectionTests(unittest.TestCase):
             if fail_at == index:
                 raise subprocess.CalledProcessError(1, args)
 
-            output = security if index == 1 else network
+            output = (security, network, command)[index - 1]
 
             return subprocess.CompletedProcess(
                 args, 0, stdout=output, stderr=""
@@ -58,13 +59,19 @@ class OpenWebUISecurityInspectionTests(unittest.TestCase):
         ):
             registration.inspect_container_security(CONTAINER_ID)
 
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
 
     def test_accepts_exact_security_and_private_network(self):
         self.inspect(
             "no-new-privileges:true|false\n",
             "daia-rag-internal\n",
         )
+
+    def test_rejects_wrong_or_malformed_start_command(self):
+        for command in ('["bash","start.sh"]', "", "not-json"):
+            with self.subTest(command=command), self.assertRaises(PermissionError):
+                self.inspect("no-new-privileges:true|false\n", "daia-rag-internal\n",
+                             command=command)
 
     def test_rejects_missing_no_new_privileges(self):
         with self.assertRaises(PermissionError):

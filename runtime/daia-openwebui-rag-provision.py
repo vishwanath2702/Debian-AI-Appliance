@@ -43,9 +43,11 @@ def authorize_container(runner=subprocess.run, webui_id=None, tika_id=None):
     return validate_container_id(result.stdout.strip())
 
 
-def validate_secret(directory_fd):
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
-    fd = os.open(SECRET_NAME, flags, dir_fd=directory_fd)
+def validate_secret(directory_fd, *, secret_name=SECRET_NAME):
+    if secret_name not in (SECRET_NAME, APP_SECRET_NAME):
+        raise ProvisioningError("Unsupported credential name")
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+    fd = os.open(secret_name, flags, dir_fd=directory_fd)
     try:
         metadata = os.fstat(fd)
         if (
@@ -493,12 +495,239 @@ def verify_existing_role(expected_container_id, webui_id=None, tika_id=None):
     return True
 
 
+# Step 0047B: independent Open WebUI application database.
+APP_SECRET_NAME = "openwebui-app-password"
+
+APP_INVENTORY_SQL = """
+SELECT (EXISTS (SELECT FROM pg_roles WHERE rolname='daia_webui_app'))::int
+       || '|' ||
+       (EXISTS (SELECT FROM pg_database WHERE datname='daia_webui'))::int;
+"""
+
+# The cluster is dedicated to Loom. Refuse an unexpected database on fresh
+# provisioning instead of altering its ACL. The original RAG role must have
+# an explicit CONNECT grant before PUBLIC is restricted.
+APP_CREATE_SQL = r"""
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname='daia_webui_app')
+       OR EXISTS (SELECT FROM pg_database WHERE datname='daia_webui')
+       OR EXISTS (SELECT FROM pg_database WHERE datname NOT IN
+           ('daia_rag','postgres','template0','template1'))
+       OR NOT EXISTS (
+           SELECT FROM pg_database d, LATERAL
+               aclexplode(coalesce(d.datacl, acldefault('d',d.datdba))) a
+           JOIN pg_roles r ON r.oid=a.grantee
+           WHERE d.datname='daia_rag' AND r.rolname='daia_openwebui'
+             AND a.privilege_type='CONNECT')
+    THEN RAISE EXCEPTION 'Application database precondition failed';
+    END IF;
+END $$;
+CREATE ROLE daia_webui_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'app_verifier';
+CREATE DATABASE daia_webui OWNER daia_webui_app TEMPLATE template0
+    ALLOW_CONNECTIONS false;
+BEGIN;
+REVOKE ALL ON DATABASE daia_webui FROM PUBLIC;
+REVOKE CONNECT ON DATABASE daia_rag, postgres, template1 FROM PUBLIC;
+ALTER ROLE daia_webui_app IN DATABASE daia_webui SET search_path = public;
+ALTER DATABASE daia_webui ALLOW_CONNECTIONS true;
+ALTER ROLE daia_webui_app LOGIN;
+COMMIT;
+"""
+
+APP_VERIFY_SQL = """
+SELECT CASE WHEN
+    EXISTS (SELECT FROM pg_roles r WHERE r.rolname='daia_webui_app'
+      AND r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolcreatedb
+      AND NOT r.rolcreaterole AND NOT r.rolinherit
+      AND NOT r.rolreplication AND NOT r.rolbypassrls
+      AND NOT EXISTS (SELECT FROM pg_auth_members m
+                      WHERE m.member=r.oid OR m.roleid=r.oid))
+    AND EXISTS (SELECT FROM pg_database d JOIN pg_roles r ON r.oid=d.datdba
+      WHERE d.datname='daia_webui' AND r.rolname='daia_webui_app'
+        AND d.datallowconn AND NOT d.datistemplate
+        AND NOT EXISTS (SELECT FROM
+            aclexplode(coalesce(d.datacl, acldefault('d',d.datdba))) a
+            WHERE a.grantee=0))
+    AND has_database_privilege('daia_webui_app','daia_webui','CONNECT')
+    AND NOT has_database_privilege('daia_openwebui','daia_webui','CONNECT')
+    AND has_database_privilege('daia_openwebui','daia_rag','CONNECT')
+    AND NOT EXISTS (SELECT FROM pg_database
+        WHERE datname <> 'daia_webui' AND datallowconn
+          AND has_database_privilege('daia_webui_app',oid,'CONNECT'))
+    AND EXISTS (SELECT FROM pg_db_role_setting s
+      JOIN pg_roles r ON r.oid=s.setrole
+      JOIN pg_database d ON d.oid=s.setdatabase
+      WHERE r.rolname='daia_webui_app' AND d.datname='daia_webui'
+        AND 'search_path=public'=ANY(s.setconfig))
+THEN 'ok' ELSE 'fail' END;
+"""
+
+APP_SESSION_SQL = """
+SELECT CASE WHEN current_database()='daia_webui'
+    AND current_user='daia_webui_app'
+    AND current_schema()='public'
+    AND has_schema_privilege(current_user,'public','USAGE')
+    AND has_schema_privilege(current_user,'public','CREATE')
+THEN 'ok' ELSE 'fail' END;
+"""
+
+
+def app_psql(container_id, script, runner=subprocess.run):
+    """Use only the authorized immutable ID and authenticated admin passfile."""
+    validate_container_id(container_id)
+    try:
+        result = runner(
+            ["docker", "exec", "-i", container_id, "psql", "-X", "-w",
+             "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-d",
+             PGVECTOR_CONNINFO],
+            input=script, capture_output=True, text=True, check=False,
+            timeout=90,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ProvisioningError("Application PostgreSQL execution unavailable") from None
+    if result.returncode != 0 or not isinstance(result.stdout, str):
+        # psql may echo sensitive input on failure; never relay it.
+        raise ProvisioningError("Application PostgreSQL execution failed")
+    return result.stdout
+
+
+def validate_webui_app_credential():
+    fd = open_state_directory()
+    try:
+        password = validate_secret(fd, secret_name=APP_SECRET_NAME)
+        rag_password = validate_secret(fd)
+        if password == rag_password:
+            raise ProvisioningError("Application and RAG credentials must differ")
+        return password
+    finally:
+        os.close(fd)
+
+
+def app_scram_verifier(password):
+    """Generate the PostgreSQL SCRAM verifier without sending plaintext SQL."""
+    import base64
+    import hashlib
+    import hmac
+    import secrets
+
+    if not isinstance(password, bytes) or not re.fullmatch(
+        rb"[A-Za-z0-9_-]{32,256}", password
+    ):
+        raise ProvisioningError("Invalid application password")
+    salt = secrets.token_bytes(24)
+    salted = hashlib.pbkdf2_hmac("sha256", password, salt, 4096)
+    client_key = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
+    stored_key = hashlib.sha256(client_key).digest()
+    server_key = hmac.new(salted, b"Server Key", hashlib.sha256).digest()
+
+    def b64(value):
+        return base64.b64encode(value).decode("ascii")
+
+    return ("SCRAM-SHA-256$4096:" + b64(salt) + "$"
+            + b64(stored_key) + ":" + b64(server_key))
+
+
+def app_inventory(container_id, runner=subprocess.run):
+    output = app_psql(container_id, APP_INVENTORY_SQL, runner)
+    if output == "0|0\n":
+        return False
+    if output == "1|1\n":
+        return True
+    raise ProvisioningError("Partial or ambiguous application database state")
+
+
+def create_app_database(container_id, password, runner=subprocess.run):
+    # Hold a session-level lock across CREATE DATABASE (which cannot run in
+    # a transaction). The SQL rechecks fresh state under this lock.
+    verifier = app_scram_verifier(password)
+    script = (
+        "\\set ECHO none\n\\set app_verifier " + verifier + "\n"
+        "SELECT pg_advisory_lock(48470047);\n" + APP_CREATE_SQL
+    )
+    app_psql(container_id, script, runner)
+    return True
+
+
+def verify_app_database(container_id, password, runner=subprocess.run):
+    if app_psql(container_id, APP_VERIFY_SQL, runner) != "ok\n":
+        raise ProvisioningError("Application role or database ACL mismatch")
+    verifier = app_psql(
+        container_id,
+        "SELECT rolpassword FROM pg_authid WHERE rolname='daia_webui_app';",
+        runner,
+    )
+    if len(verifier) > 512 or verifier.count("\n") != 1 or not verifier.endswith("\n"):
+        raise ProvisioningError("Invalid application password verifier")
+    verify_role_password(password, verifier[:-1])
+    # Real SCRAM login as the application role. Password is used solely by
+    # psql's client-side meta-command (stdin), not argv/env or server SQL.
+    if not isinstance(password, bytes) or not re.fullmatch(
+        rb"[A-Za-z0-9_-]{32,256}", password
+    ):
+        raise ProvisioningError("Invalid application password")
+    script = (
+        "\\set ECHO none\n"
+        '\\connect -reuse-previous=off "host=127.0.0.1 port=5432 dbname=daia_webui '
+        "user=daia_webui_app require_auth=scram-sha-256 password="
+        + password.decode("ascii") + '"\n' + APP_SESSION_SQL
+    )
+    if app_psql(container_id, script, runner) != "ok\n":
+        raise ProvisioningError("Application database login or schema mismatch")
+    return True
+
+
+def provision_application(tika_id=None):
+    if os.geteuid() != 0:
+        raise ProvisioningError("Root privileges required")
+    container_id = authorize_container(tika_id=tika_id)
+    verify_existing_role(container_id, tika_id=tika_id)
+    password = validate_webui_app_credential()
+    if not app_inventory(container_id):
+        # Authorization has already succeeded; no SQLite import, DROP or
+        # credential rotation is allowed on this fresh-install path.
+        create_app_database(container_id, password)
+    verify_app_database(container_id, password)
+    verify_existing_role(container_id, tika_id=tika_id)
+    return True
+
+
+def verify_existing_application(expected_container_id, webui_id=None, tika_id=None):
+    # Existing RAG verification also validates the immutable identity and
+    # refuses non-root callers. This entry point performs no database writes.
+    verify_existing_role(expected_container_id, webui_id=webui_id, tika_id=tika_id)
+    password = validate_webui_app_credential()
+    if not app_inventory(expected_container_id):
+        raise ProvisioningError("Application database is absent")
+    return verify_app_database(expected_container_id, password)
+
+
+def application_cli(argv):
+    """Separate command namespace; original RAG CLI stays unchanged."""
+    args = list(argv[1:])
+    tika_id = None
+    if len(args) >= 2 and args[-2] == "--tika-id":
+        tika_id = validate_container_id(args.pop())
+        args.pop()
+    if argv[0] == "--provision-application" and not args:
+        return provision_application(tika_id=tika_id)
+    if argv[0] == "--verify-application" and len(args) in (1, 2):
+        ids = [validate_container_id(value) for value in args]
+        return verify_existing_application(
+            ids[0], webui_id=ids[1] if len(ids) == 2 else None, tika_id=tika_id
+        )
+    raise ProvisioningError("Unexpected application provisioning arguments")
+
+
 def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
 
     try:
-        if argv == []:
+        if argv and argv[0] in ("--provision-application", "--verify-application"):
+            application_cli(argv)
+        elif argv == []:
             provision()
         elif len(argv) == 2 and argv[0] == "--tika-id":
             provision(tika_id=validate_container_id(argv[1]))

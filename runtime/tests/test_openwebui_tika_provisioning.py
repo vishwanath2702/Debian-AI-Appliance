@@ -129,12 +129,14 @@ class ShellPreparationTests(unittest.TestCase):
 
         credentials.write_text(
             '#!/usr/bin/env bash\n'
-            'printf "credentials\\n" >> "$MOCK_LOG"\n',
+            'printf "credentials %s\\n" "$*" >> "$MOCK_LOG"\n'
+            'if [[ "${1:-}" == "--application" && "${MOCK_FAIL_APP_CREDENTIAL:-0}" == "1" ]]; then exit 1; fi\n',
             encoding="utf-8",
         )
         provisioner.write_text(
             '#!/usr/bin/env bash\n'
-            'printf "provision %s\\n" "$*" >> "$MOCK_LOG"\n',
+            'printf "provision %s\\n" "$*" >> "$MOCK_LOG"\n'
+            'if [[ "${1:-}" == "--provision-application" && "${MOCK_FAIL_APP_PROVISION:-0}" == "1" ]]; then exit 1; fi\n',
             encoding="utf-8",
         )
         tika.write_text(
@@ -191,14 +193,28 @@ class ShellPreparationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls, [
             "tika --resolve-registered",
-            "credentials",
+            "credentials ",
             "provision --tika-id " + TIKA,
+            "credentials --application",
+            "provision --provision-application --tika-id " + TIKA,
         ])
 
     def test_legacy_provisioning(self):
         result, calls = self.execute()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, ["credentials", "provision "])
+        self.assertEqual(calls, ["credentials ", "provision ", "credentials --application",
+                                 "provision --provision-application"])
+
+    def test_application_credential_failure_blocks_application_provision(self):
+        result, calls = self.execute(MOCK_FAIL_APP_CREDENTIAL="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls, ["credentials ", "provision ", "credentials --application"])
+
+    def test_application_provision_failure_is_returned(self):
+        result, calls = self.execute(MOCK_FAIL_APP_PROVISION="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls, ["credentials ", "provision ", "credentials --application",
+                                 "provision --provision-application"])
 
     def test_changed_tika_blocks_credential_access(self):
         result, calls = self.execute(

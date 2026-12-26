@@ -108,6 +108,7 @@ class TikaRegistrationTests(unittest.TestCase):
             "provision_registration_directory": mock.Mock(),
             "register_authorized_container": register,
             "EXPECTED_IMAGE": "sha256:" + "d" * 64,
+            "subprocess": SimpleNamespace(run=self.run),
         }
         main = load("main", namespace)
 
@@ -117,14 +118,20 @@ class TikaRegistrationTests(unittest.TestCase):
         ):
             with self.subTest(argv=argv):
                 verify.reset_mock()
+                self.run.reset_mock()
                 with mock.patch.object(sys, "argv", argv):
                     self.assertEqual(main(), 0)
                 if expected is None:
-                    verify.assert_called_once_with(WEBUI)
+                    self.assertEqual(verify.call_args_list, [
+                        mock.call(WEBUI), mock.call(WEBUI, tika_id=None)])
                 else:
-                    verify.assert_called_once_with(
-                        WEBUI, tika_id=expected
-                    )
+                    self.assertEqual(verify.call_args_list, [
+                        mock.call(WEBUI, tika_id=expected), mock.call(WEBUI, tika_id=expected)])
+                command = ["/usr/libexec/daia-openwebui-rag-authorize"]
+                if expected is not None:
+                    command.extend(["--tika-id", expected])
+                self.run.assert_called_once_with(command, capture_output=True, text=True,
+                                                 check=False, timeout=240)
 
     def test_main_rejects_invalid_tika_before_docker(self):
         verify = mock.Mock()

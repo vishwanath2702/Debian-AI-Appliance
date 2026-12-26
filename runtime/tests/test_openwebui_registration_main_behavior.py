@@ -6,6 +6,7 @@ import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch, call
+from types import SimpleNamespace
 
 RUNTIME = Path(__file__).resolve().parents[1]
 HELPER = RUNTIME / "daia-openwebui-register-container"
@@ -40,8 +41,15 @@ class OpenWebUIRegistrationMainTests(unittest.TestCase):
             patch.object(
                 helper,
                 "verify_container_for_registration",
-                side_effect=lambda cid: (
+                side_effect=lambda cid, **kwargs: (
                     events.append(("verify", cid)) or VERIFIED_ID
+                ),
+            ),
+            patch.object(
+                helper.subprocess, "run",
+                side_effect=lambda args, **kwargs: (
+                    events.append(("database", args, kwargs)) or
+                    SimpleNamespace(returncode=0, stdout="")
                 ),
             ),
             patch.object(
@@ -60,11 +68,14 @@ class OpenWebUIRegistrationMainTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertEqual(
             [event[0] for event in events],
-            ["verify", "provision", "register"],
+            ["verify", "database", "verify", "provision", "register"],
         )
         self.assertEqual(events[0], ("verify", CONTAINER_ID))
+        self.assertEqual(events[1][1], ["/usr/libexec/daia-openwebui-rag-authorize"])
+        self.assertEqual(events[1][2]["timeout"], 240)
+        self.assertEqual(events[2], ("verify", CONTAINER_ID))
         self.assertEqual(
-            events[2],
+            events[4],
             (
                 "register",
                 VERIFIED_ID,
@@ -110,6 +121,7 @@ class OpenWebUIRegistrationMainTests(unittest.TestCase):
                 "verify_container_for_registration",
                 return_value=VERIFIED_ID,
             ),
+            patch.object(helper.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="")),
             patch.object(
                 helper, "provision_registration_directory",
                 side_effect=PermissionError("unsafe state directory"),
@@ -122,6 +134,24 @@ class OpenWebUIRegistrationMainTests(unittest.TestCase):
                 helper.main()
 
         register.assert_not_called()
+
+    def test_database_proof_failure_prevents_publication(self):
+        for result in (SimpleNamespace(returncode=1, stdout=""),
+                       SimpleNamespace(returncode=0, stdout="unexpected")):
+            with (
+                patch.object(helper.os, "geteuid", return_value=0),
+                patch.object(helper.sys, "argv", ["register", CONTAINER_ID]),
+                patch.object(helper.shutil, "which", return_value="/usr/bin/docker"),
+                patch.object(helper, "verify_container_for_registration", return_value=VERIFIED_ID) as verify,
+                patch.object(helper.subprocess, "run", return_value=result),
+                patch.object(helper, "provision_registration_directory") as provision,
+                patch.object(helper, "register_authorized_container") as register,
+            ):
+                with self.assertRaises(PermissionError):
+                    helper.main()
+                verify.assert_called_once_with(CONTAINER_ID)
+                provision.assert_not_called()
+                register.assert_not_called()
 
     def test_rejects_non_root_before_verification(self):
         with (
