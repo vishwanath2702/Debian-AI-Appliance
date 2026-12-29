@@ -179,6 +179,26 @@ def default_settings(secret=None):
                 "search": {
                     "formats": ["html", "json"],
                 },
+                "engines": [
+                    {
+                        "name": "yahoo",
+                        "disabled": False,
+                        "weight": 2,
+                    },
+                    {
+                        "name": "mwmbl",
+                        "disabled": False,
+                        "weight": 1,
+                    },
+                    {
+                        "name": "duckduckgo",
+                        "disabled": True,
+                    },
+                    {
+                        "name": "google cse",
+                        "disabled": True,
+                    },
+                ],
             },
             indent=2,
         ) + "\n"

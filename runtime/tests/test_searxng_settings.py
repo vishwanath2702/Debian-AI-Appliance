@@ -47,6 +47,37 @@ class PersistentSettingsTests(unittest.TestCase):
             ["html", "json"],
         )
 
+    def test_validated_search_provider_defaults(self):
+        config = json.loads(module.default_settings())
+
+        self.assertEqual(
+            config["engines"],
+            [
+                {"name": "yahoo", "disabled": False, "weight": 2},
+                {"name": "mwmbl", "disabled": False, "weight": 1},
+                {"name": "duckduckgo", "disabled": True},
+                {"name": "google cse", "disabled": True},
+            ],
+        )
+
+    def test_custom_provider_override_preserved(self):
+        self.path.write_text(
+            "use_default_settings: true\n"
+            "search:\n"
+            "  formats: [html, json]\n"
+            "engines:\n"
+            "  - name: duckduckgo\n"
+            "    disabled: false\n"
+            "  - name: yahoo\n"
+            "    disabled: true\n"
+        )
+        self.path.chmod(0o644)
+
+        original = self.path.read_bytes()
+
+        self.assertFalse(self.ensure())
+        self.assertEqual(self.path.read_bytes(), original)
+
     def test_secret_generated_per_installation(self):
         first = json.loads(module.default_settings())
         second = json.loads(module.default_settings())

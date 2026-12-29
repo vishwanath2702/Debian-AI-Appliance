@@ -1,7 +1,7 @@
 # Pragna web search and document retrieval — technical playbook
 
-Status: implementation reference; fresh ISO deployment and physical validation pending.
-Baseline: Loom master af475be472d4ba24284f35fc34b19351f30296df.
+Status: web-search provider configuration physically validated on Pragna; integration into the next Loom-built ISO pending. Search failure handling and fresh-install PDF RAG acceptance remain pending.
+Physical test ISO source revision: Loom master 0f17056a2d713c60faaa4d404a08f1aa82e025ad.
 Source contract: Open WebUI v0.13.5-slim, pinned image archive from Step 0049c.
 
 ## First-creation defaults
@@ -41,6 +41,29 @@ Legacy mode is inherited through global model parameters when not explicitly
 overridden. A web-search feature flag alone is not evidence of a completed
 search. The legacy path must retrieve evidence and show sources.
 
+## SearXNG provider defaults
+
+The following provider settings apply only when Loom creates a new
+SearXNG settings file.
+
+| Provider | Enabled | Result-ranking weight |
+| --- | --- | --- |
+| Yahoo | Yes | 2 |
+| Mwmbl | Yes | 1 |
+| DuckDuckGo | No | Unchanged |
+| Google CSE | No | Unchanged |
+
+SearXNG aggregates enabled search engines; these weights influence result
+ranking and do not implement strict primary/secondary failover.
+
+Use the existing secure settings-generation path. Preserve existing
+administrator-provided settings byte for byte. Do not overwrite settings
+during boot, recovery or service restart to impose these defaults.
+
+These providers were validated without a paid search API on Pragna.
+Availability, rate limits and result relevance may change. No provider
+reliability guarantee is implied.
+
 ## Date and evidence prompt
 
 The following was validated as a selected-model prompt on Pragna. Preserve
@@ -51,9 +74,12 @@ automatically.
 Current date: {{CURRENT_DATE}}.
 Current time: {{CURRENT_TIME}}.
 Current weekday: {{CURRENT_WEEKDAY}}.
+
 Use the supplied date for time-sensitive questions.
-Use retrieved evidence when available.
-Do not invent facts or citations. State uncertainty when evidence is insufficient.
+Prioritize reliable, relevant retrieved evidence over outdated training knowledge.
+Do not invent facts or citations.
+State uncertainty when evidence is insufficient.
+If web search fails, explicitly acknowledge that current information could not be verified.
 ```
 
 Browser-provided variables take precedence when present; the API fallback
@@ -74,8 +100,9 @@ A global date prompt requires separate implementation/verification if desired.
   daia_openwebui.document_chunk. Do not substitute SQLite.
 * Search sends query text to external search providers via SearXNG. Avoid
   including private document contents or credentials in web queries.
-* No full-page web fetch, web security bypass, upstream engine change,
-  network change, or external model provider is required by this change.
+* No full-page web fetch, web security bypass, network change,
+  or external model provider is required. Provider preferences are
+  first-creation defaults, not forced changes to existing settings.
 * Search-provider availability varies (CAPTCHA, throttling, relevance).
   Report actual evidence, results and citations; do not guarantee 5 hits.
 
@@ -86,6 +113,26 @@ On the previously installed Pragna laptop, Steps 0048kg/0048kh recorded
 extraction, local embeddings, vector storage/retrieval and separate
 application storage. Those results describe that installation, not a future
 ISO. Provider availability and date-sensitive answers require fresh testing.
+
+Physical Pragna web-search checkpoint, 27–29 December 2026:
+
+* Step 0054b: DuckDuckGo CAPTCHA and Google CSE throttling produced
+  zero results despite working container connectivity.
+* Step 0054c: Yahoo and Mwmbl each returned results for both test queries.
+* Step 0054d: default combined search returned 51 Debian-query results,
+  including 31 from Debian domains, and 97 Python-query results.
+  Both providers contributed results without reported engine errors.
+* Browser tests retrieved five sources and identified the Debian 13
+  original release date and the current Tamil Nadu Chief Minister.
+* Web search remained functional after reboot.
+* Steps 0055b–0055d confirmed the existing selected-model date prompt,
+  automatic date and weekday awareness, and fresh-chat retrieval without
+  the previously observed contradictory temporal disclaimer.
+
+Additional generated details were not uniformly verified. Prompt-based
+failure handling is not a deterministic safety guard and requires separate
+negative-path testing. These observations validate the tested installation,
+not every future search or model response.
 
 After separate build approval, install a fresh ISO and validate:
 
